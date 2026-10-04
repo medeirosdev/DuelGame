@@ -1,0 +1,10 @@
+{
+  "name": "duelo-dos-parcas",
+  "private": true,
+  "type": "module",
+  "description": "Jogo de cartas 3D com X1 online entre amigos",
+  "scripts": {
+    "start": "node server.js",
+    "online": "node server.js --tunnel"
+  }
+}

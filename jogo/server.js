@@ -1,0 +1,248 @@
+#!/usr/bin/env node
+/* ==========================================================================
+   Servidor do Duelo dos Parças (Node puro, sem dependências).
+
+   - Serve o jogo (/jogo/) e as fotos (/Photos/).
+   - Cria salas de X1 online por WebSocket (/ws) e repassa as jogadas
+     entre os dois jogadores. Toda a lógica da luta roda no navegador de
+     cada um, de forma determinística; o servidor só entrega mensagens.
+   - Com --tunnel, abre um túnel do Cloudflare e mostra um link público
+     para o amigo jogar de qualquer lugar.
+
+   Uso:  node jogo/server.js            (só na sua rede)
+         node jogo/server.js --tunnel   (link público)
+   ========================================================================== */
+
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash, randomInt } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const PORT = Number(process.env.PORT || 8765);
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SERVED = new Set(['jogo', 'Photos']); // só estas pastas ficam acessíveis
+const HIDDEN = new Set(['server.js']);
+const MAX_MESSAGE = 256 * 1024;
+const MAX_ROOMS = 200;
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+  '.svg': 'image/svg+xml', '.gif': 'image/gif', '.ico': 'image/x-icon', '.md': 'text/plain; charset=utf-8',
+};
+
+let publicUrl = null;
+
+const lanUrls = () => Object.values(os.networkInterfaces()).flat()
+  .filter(i => i && i.family === 'IPv4' && !i.internal && !i.address.startsWith('172.'))
+  .map(i => `http://${i.address}:${PORT}/jogo/`);
+
+/* ---------------------------------------------------------------- arquivos */
+
+const server = http.createServer((req, res) => {
+  let url;
+  try { url = new URL(req.url, 'http://localhost'); } catch { res.writeHead(400).end(); return; }
+  if (url.pathname === '/') { res.writeHead(302, { Location: '/jogo/' }).end(); return; }
+  if (url.pathname === '/api/info') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ publicUrl, lan: lanUrls() }));
+    return;
+  }
+  if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405).end(); return; }
+
+  let rel;
+  try { rel = path.normalize(decodeURIComponent(url.pathname)).replace(/^[/\\]+/, ''); } catch { res.writeHead(400).end(); return; }
+  const parts = rel.split(path.sep);
+  if (!SERVED.has(parts[0]) || HIDDEN.has(parts.at(-1)) || parts.some(p => p.startsWith('.'))) { res.writeHead(404).end('Não encontrado'); return; }
+  let file = path.join(ROOT, rel);
+  if (!file.startsWith(ROOT + path.sep)) { res.writeHead(403).end(); return; }
+
+  fs.stat(file, (err, st) => {
+    if (!err && st.isDirectory()) {
+      if (!url.pathname.endsWith('/')) { res.writeHead(301, { Location: url.pathname + '/' }).end(); return; }
+      file = path.join(file, 'index.html');
+    }
+    fs.stat(file, (err2, st2) => {
+      if (err2 || !st2.isFile()) { res.writeHead(404).end('Não encontrado'); return; }
+      res.writeHead(200, {
+        'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
+        'Content-Length': st2.size,
+        'Cache-Control': 'no-cache',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      if (req.method === 'HEAD') { res.end(); return; }
+      fs.createReadStream(file).pipe(res);
+    });
+  });
+});
+
+/* ---------------------------------------------------------------- WebSocket mínimo */
+
+class Peer {
+  constructor(socket) {
+    this.socket = socket;
+    this.buf = Buffer.alloc(0);
+    this.room = null;
+    this.name = 'Jogador';
+    this.alive = true;
+    socket.setNoDelay(true);
+    socket.on('data', chunk => this.onData(chunk));
+    socket.on('close', () => this.onClose());
+    socket.on('error', () => socket.destroy());
+  }
+
+  onData(chunk) {
+    this.buf = Buffer.concat([this.buf, chunk]);
+    while (this.buf.length >= 2) {
+      const b0 = this.buf[0], b1 = this.buf[1];
+      const opcode = b0 & 0x0f;
+      const masked = (b1 & 0x80) !== 0;
+      let len = b1 & 0x7f, off = 2;
+      if (len === 126) { if (this.buf.length < 4) return; len = this.buf.readUInt16BE(2); off = 4; }
+      else if (len === 127) { if (this.buf.length < 10) return; len = Number(this.buf.readBigUInt64BE(2)); off = 10; }
+      if (len > MAX_MESSAGE) { this.close(); return; }
+      const total = off + (masked ? 4 : 0) + len;
+      if (this.buf.length < total) return;
+      let payload = this.buf.subarray(off + (masked ? 4 : 0), total);
+      if (masked) {
+        const mask = this.buf.subarray(off, off + 4);
+        payload = Buffer.from(payload.map((b, i) => b ^ mask[i & 3]));
+      }
+      this.buf = this.buf.subarray(total);
+      if (opcode === 0x1) this.onMessage(payload.toString('utf8'));
+      else if (opcode === 0x8) { this.close(); return; }
+      else if (opcode === 0x9) this.frame(0xA, payload);
+      else if (opcode === 0xA) this.alive = true;
+    }
+  }
+
+  frame(opcode, payload = Buffer.alloc(0)) {
+    if (this.socket.destroyed) return;
+    const len = payload.length;
+    let head;
+    if (len < 126) head = Buffer.from([0x80 | opcode, len]);
+    else if (len < 65536) { head = Buffer.alloc(4); head[0] = 0x80 | opcode; head[1] = 126; head.writeUInt16BE(len, 2); }
+    else { head = Buffer.alloc(10); head[0] = 0x80 | opcode; head[1] = 127; head.writeBigUInt64BE(BigInt(len), 2); }
+    this.socket.write(Buffer.concat([head, payload]));
+  }
+
+  send(obj) { this.frame(0x1, Buffer.from(JSON.stringify(obj))); }
+
+  close() {
+    if (!this.socket.destroyed) { this.frame(0x8); this.socket.end(); }
+  }
+
+  onMessage(text) {
+    let msg;
+    try { msg = JSON.parse(text); } catch { return; }
+    if (!msg || typeof msg !== 'object') return;
+    if (typeof msg.name === 'string') this.name = msg.name.replace(/[<>&"']/g, '').trim().slice(0, 20) || 'Jogador';
+
+    if (msg.type === 'create') {
+      if (rooms.size >= MAX_ROOMS) { this.send({ type: 'error', message: 'Servidor cheio. Tente de novo daqui a pouco.' }); return; }
+      this.leave();
+      const code = newCode();
+      this.room = { code, host: this, guest: null };
+      rooms.set(code, this.room);
+      this.send({ type: 'created', code });
+    } else if (msg.type === 'join') {
+      const room = rooms.get(String(msg.code || '').toUpperCase().trim());
+      if (!room) { this.send({ type: 'error', message: 'Sala não encontrada. Confira o código.' }); return; }
+      if (room.guest || room.host === this) { this.send({ type: 'error', message: 'Essa sala já está cheia.' }); return; }
+      this.leave();
+      room.guest = this;
+      this.room = room;
+      this.send({ type: 'joined', code: room.code, peer: room.host.name });
+      room.host.send({ type: 'peer-joined', peer: this.name });
+    } else if (msg.type === 'relay') {
+      this.other()?.send({ type: 'relay', data: msg.data });
+    } else if (msg.type === 'leave') {
+      this.leave();
+    }
+  }
+
+  other() {
+    if (!this.room) return null;
+    return this.room.host === this ? this.room.guest : this.room.host;
+  }
+
+  leave() {
+    const room = this.room;
+    if (!room) return;
+    this.other()?.send({ type: 'peer-left' });
+    if (room.host === this) {
+      rooms.delete(room.code);
+      if (room.guest) room.guest.room = null;
+    } else {
+      room.guest = null;
+    }
+    this.room = null;
+  }
+
+  onClose() {
+    this.leave();
+    peers.delete(this);
+  }
+}
+
+const rooms = new Map();
+const peers = new Set();
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+function newCode() {
+  let code;
+  do { code = Array.from({ length: 4 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join(''); } while (rooms.has(code));
+  return code;
+}
+
+server.on('upgrade', (req, socket) => {
+  const key = req.headers['sec-websocket-key'];
+  if (!req.url.startsWith('/ws') || !key) { socket.destroy(); return; }
+  const accept = createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  peers.add(new Peer(socket));
+});
+
+// mantém as conexões vivas (túneis derrubam conexões paradas)
+setInterval(() => {
+  for (const p of peers) {
+    if (!p.alive) { p.socket.destroy(); continue; }
+    p.alive = false;
+    p.frame(0x9);
+  }
+}, 25000).unref();
+
+/* ---------------------------------------------------------------- túnel público */
+
+function startTunnel() {
+  const bin = process.env.CLOUDFLARED || 'cloudflared';
+  const proc = spawn(bin, ['tunnel', '--no-autoupdate', '--url', `http://localhost:${PORT}`], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const scan = data => {
+    const m = String(data).match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);
+    if (m && !publicUrl) {
+      publicUrl = `${m[0]}/jogo/`;
+      console.log(`\n  🌍 Link público para o amigo:  ${publicUrl}\n`);
+    }
+  };
+  proc.stdout.on('data', scan);
+  proc.stderr.on('data', scan);
+  proc.on('error', () => console.log('  ⚠️  Não achei o cloudflared. Instale-o ou rode sem --tunnel.'));
+  proc.on('exit', code => { publicUrl = null; console.log(`  Túnel encerrado (código ${code}).`); });
+  const stop = () => { proc.kill(); process.exit(0); };
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+}
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log('\n  ⚡ Duelo dos Parças rodando');
+  console.log(`  Neste PC:      http://localhost:${PORT}/jogo/`);
+  for (const u of lanUrls()) console.log(`  Na sua rede:   ${u}`);
+  if (process.argv.includes('--tunnel')) {
+    console.log('  Abrindo túnel público…');
+    startTunnel();
+  } else {
+    console.log('  (use --tunnel para gerar um link público)\n');
+  }
+});

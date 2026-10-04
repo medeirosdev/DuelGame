@@ -1,0 +1,1199 @@
+/* ==========================================================================
+   Regras, turnos, IA da CPU e interface (cartas, time, HUD, habilidades).
+   ========================================================================== */
+
+import { Arena, wait } from './arena.js';
+import { CHARACTERS, ELEMENTS, BEATS, RULES, TEAM_SIZE, byId, photoUrl, artReady } from './data.js';
+import { sfx, unlockAudio, isMuted, setMuted } from './sfx.js';
+import { ITEMS, CATEGORIES, MAX_ITEMS, itemById, aggregateMods, addMods, randomLoadout } from './items.js';
+import { Net, seededRandom } from './net.js';
+
+const $ = sel => document.querySelector(sel);
+const rand = (a, b) => a + Math.random() * (b - a);
+// sorteios que mudam o resultado da luta usam `rng`: no X1 online ele tem a
+// mesma semente nos dois navegadores, então as duas telas veem a mesma luta
+let rng = Math.random;
+const roll = (a, b) => a + rng() * (b - a);
+const net = new Net();
+const shuffle = list => [...list].sort(() => Math.random() - .5);
+const arena = new Arena($('#arena'));
+const SIDE_COLORS = ['var(--side-0)', 'var(--side-1)'];
+const ABORT = Symbol('abort');
+const teamSize = Math.min(TEAM_SIZE, CHARACTERS.length);
+
+// retratos gerados a partir de logos precisam estar prontos antes de montar as cartas
+await artReady;
+
+// carrega os rostos com antecedência para a invocação ser instantânea
+CHARACTERS.forEach(c => arena.face(c).catch(() => console.warn(`Foto não encontrada: ${c.photo}`)));
+
+let game = { run: 0 };
+
+/* ---------------------------------------------------------------- cartas */
+
+const costHTML = cost => (cost === 0
+  ? '<span class="cost free">grátis</span>'
+  : `<span class="cost">${cost}✦</span>`);
+
+const itemIcons = (ids = []) => ids.map(id => itemById(id)).filter(Boolean)
+  .map(i => `<span title="${i.name}: ${i.desc}">${i.icon}</span>`).join('');
+
+function cardHTML(c, items = []) {
+  const el = ELEMENTS[c.element];
+  const beats = ELEMENTS[BEATS[c.element]];
+  const beatsText = beats ? `vence ${beats.icon}` : '👑 sem fraqueza';
+  return `
+    <div class="card-face card-front">
+      <div class="card-inner">
+        <div class="card-top">
+          <span class="card-el">${el.icon} ${el.name}</span>
+          <span class="card-hp">HP <b>${c.hp}</b></span>
+        </div>
+        <div class="card-photo">
+          <img src="${photoUrl(c)}" alt="" style="object-position:${c.cardPos}" draggable="false">
+          <span class="card-beats" title="Vantagem de elemento">${beatsText}</span>
+          ${items.length ? `<span class="card-items">${itemIcons(items)}</span>` : ''}
+        </div>
+        <p class="card-name">${c.name}</p>
+        <p class="card-title">${c.title}</p>
+        <ul class="card-abilities">
+          ${c.abilities.map(a => `<li class="${a.ult ? 'is-ult' : ''}"><span class="ab-name">${a.name}</span>${costHTML(a.cost)}</li>`).join('')}
+        </ul>
+        <dl class="card-stats">
+          <div><dt>ATK</dt><dd>${c.atk}</dd></div>
+          <div><dt>DEF</dt><dd>${c.def}</dd></div>
+        </dl>
+        <span class="card-foil" aria-hidden="true"></span>
+        <span class="card-glare" aria-hidden="true"></span>
+      </div>
+    </div>
+    <div class="card-face card-back">
+      <div class="card-inner">
+        <span class="back-logo">DP</span>
+        <span class="back-name">${c.name}</span>
+        <ul class="back-desc">
+          ${c.passive ? `<li><b>👑 ${c.passive.name}</b> — ${c.passive.desc}</li>` : ''}
+          ${c.abilities.map(a => `<li><b>${a.name}</b> — ${a.desc}</li>`).join('')}
+        </ul>
+        <span class="card-foil" aria-hidden="true"></span>
+        <span class="card-glare" aria-hidden="true"></span>
+      </div>
+    </div>`;
+}
+
+function makeCard(c, items = []) {
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.dataset.id = c.id;
+  card.style.setProperty('--el', ELEMENTS[c.element].color);
+  card.style.setProperty('--c1', c.colors.secondary);
+  card.style.setProperty('--c2', c.colors.primary);
+  card.innerHTML = cardHTML(c, items);
+  attachTilt(card);
+  return card;
+}
+
+/* Inclinação holográfica, igual ao cartão do portfólio: segue o mouse e
+   volta com efeito de mola ao sair. */
+function attachTilt(card) {
+  card.addEventListener('pointermove', e => {
+    if (e.pointerType !== 'mouse') return;
+    const r = card.getBoundingClientRect();
+    const x = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    const y = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+    card.classList.add('is-tilting');
+    card.style.setProperty('--rx', `${(.5 - y) * 18}deg`);
+    card.style.setProperty('--ry', `${(x - .5) * 22}deg`);
+    card.style.setProperty('--mx', `${x * 100}%`);
+    card.style.setProperty('--my', `${y * 100}%`);
+    card.style.setProperty('--foil', `${30 + (x + y) * 25}%`);
+  });
+  card.addEventListener('pointerleave', () => {
+    card.classList.remove('is-tilting');
+    for (const [k, v] of [['--rx', '0deg'], ['--ry', '0deg'], ['--mx', '50%'], ['--my', '30%'], ['--foil', '50%']]) {
+      card.style.setProperty(k, v);
+    }
+  });
+}
+
+function slot(card, { label = '' } = {}) {
+  const s = document.createElement('div');
+  s.className = 'card-slot';
+  const float = document.createElement('div');
+  float.className = 'card-float';
+  card.tabIndex = 0;
+  card.setAttribute('role', 'button');
+  card.setAttribute('aria-label', label);
+  float.append(card);
+  s.append(float);
+  return s;
+}
+
+function onActivate(card, fn) {
+  card.addEventListener('click', fn);
+  card.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } });
+}
+
+/* Leque de cartas: rotação e altura de cada uma dependem da posição. */
+function fan(slots, step = 6, lift = 10) {
+  const mid = (slots.length - 1) / 2;
+  slots.forEach((s, i) => {
+    s.style.setProperty('--r', `${(i - mid) * step}deg`);
+    s.style.setProperty('--y', `${Math.abs(i - mid) * lift}px`);
+    s.style.animationDelay = `${.1 + i * .08}s`;
+  });
+}
+
+/* Carta voando da mão (ou do topo da tela) até o círculo de invocação. */
+async function flyCard(card, side, fromRect) {
+  const rect = fromRect || card.getBoundingClientRect();
+  const clone = card.cloneNode(true);
+  clone.classList.add('flying-card');
+  clone.classList.remove('is-tilting', 'is-flipped');
+  clone.style.setProperty('--w', `${rect.width}px`);
+  clone.style.left = `${rect.left}px`;
+  clone.style.top = `${rect.top}px`;
+  document.body.append(clone);
+  const target = arena.project(arena.homes[side].clone().setY(.4));
+  const dx = target.x - (rect.left + rect.width / 2);
+  const dy = target.y - (rect.top + rect.height / 2);
+  sfx('card');
+  await clone.animate([
+    { transform: 'perspective(900px) translate(0,0) rotateX(0) scale(1)', opacity: 1, filter: 'brightness(1)' },
+    { transform: `perspective(900px) translate(${dx * .5}px, ${dy * .5 - 110}px) rotateX(15deg) rotateZ(${side ? -10 : 10}deg) scale(.95)`, opacity: 1, filter: 'brightness(1.4)', offset: .45 },
+    { transform: `perspective(900px) translate(${dx}px, ${dy}px) rotateX(78deg) scale(.3)`, opacity: 0, filter: 'brightness(3)' },
+  ], { duration: 780, easing: 'cubic-bezier(.45,0,.2,1)', fill: 'forwards' }).finished.catch(() => {});
+  clone.remove();
+}
+
+/* Cut-in de anime para os golpes supremos. */
+async function cutin(side, unit, ability) {
+  const el = $('#cutin');
+  el.style.setProperty('--c', ELEMENTS[unit.char.element].color);
+  el.style.setProperty('--c2', unit.char.colors.secondary);
+  el.classList.toggle('from-right', side === 1);
+  const img = el.querySelector('img');
+  img.src = photoUrl(unit.char);
+  img.style.objectPosition = unit.char.cardPos;
+  el.querySelector('small').textContent = `${unit.char.name} · Golpe supremo`;
+  el.querySelector('strong').textContent = ability.name;
+  el.classList.remove('show');
+  void el.offsetWidth;
+  el.classList.add('show');
+  sfx('charge');
+  await wait(1500);
+  el.classList.remove('show');
+}
+
+/* ---------------------------------------------------------------- menu */
+
+function buildCollection() {
+  const wrap = $('#collection');
+  wrap.innerHTML = '';
+  const slots = CHARACTERS.map(c => {
+    const card = makeCard(c);
+    const s = slot(card, { label: `Carta de ${c.name}. Clique para virar.` });
+    onActivate(card, () => { unlockAudio(); card.classList.toggle('is-flipped'); sfx('card'); });
+    wrap.append(s);
+    return s;
+  });
+  wrap.style.setProperty('--n', slots.length);
+  fan(slots);
+}
+
+let demoTimer = 0;
+function showMenu() {
+  const wasOnline = game.mode === 'online' || net.connected;
+  game.run++;
+  game.mode = null;
+  if (wasOnline) net.leave();
+  hideWaiting();
+  arena.clear();
+  arena.setMode('menu');
+  document.body.classList.remove('in-battle');
+  for (const id of ['#hud', '#screen-end', '#screen-team', '#screen-equip', '#screen-online', '#quit']) $(id).hidden = true;
+  $('#screen-title').hidden = false;
+  clearBottom();
+  $('#log').innerHTML = '';
+  buildCollection();
+  // dois lutadores de exemplo na arena do menu
+  clearTimeout(demoTimer);
+  const run = game.run;
+  demoTimer = setTimeout(async () => {
+    const pool = shuffle(CHARACTERS);
+    await arena.summon(0, pool[0]);
+    if (pool[1] && run === game.run) await arena.summon(1, pool[1]);
+  }, 700);
+}
+
+/* ---------------------------------------------------------------- montar time */
+
+function pickTeam(title, subtitle) {
+  return new Promise(resolve => {
+    $('#screen-title').hidden = true;
+    $('#screen-team').hidden = false;
+    $('#team-eyebrow').textContent = subtitle;
+    $('#team-title').textContent = title;
+    const grid = $('#team-grid');
+    const ok = $('#team-ok');
+    grid.innerHTML = '';
+    const picked = [];
+    const slots = [];
+    const sync = () => {
+      for (const s of slots) {
+        const i = picked.indexOf(s.dataset.id);
+        s.classList.toggle('is-picked', i >= 0);
+        s.querySelector('.pick-badge').textContent = i >= 0 ? i + 1 : '';
+        s.querySelector('.card').setAttribute('aria-pressed', String(i >= 0));
+      }
+      ok.disabled = picked.length !== teamSize;
+      ok.textContent = picked.length === teamSize ? 'Confirmar time' : `Escolha mais ${teamSize - picked.length}`;
+    };
+    for (const c of CHARACTERS) {
+      const card = makeCard(c);
+      const s = slot(card, { label: `Escolher ${c.name}` });
+      s.dataset.id = c.id;
+      const badge = document.createElement('span');
+      badge.className = 'pick-badge';
+      s.append(badge);
+      onActivate(card, () => {
+        const i = picked.indexOf(c.id);
+        if (i >= 0) picked.splice(i, 1);
+        else if (picked.length < teamSize) picked.push(c.id);
+        else { picked.shift(); picked.push(c.id); }
+        sfx('card');
+        sync();
+      });
+      card.addEventListener('pointerenter', () => sfx('hover'));
+      grid.append(s);
+      slots.push(s);
+    }
+    sync();
+    ok.onclick = () => {
+      if (picked.length !== teamSize) return;
+      sfx('click');
+      $('#screen-team').hidden = true;
+      resolve([...picked]);
+    };
+  });
+}
+
+function cpuTeam() {
+  // mistura elementos diferentes quando possível
+  const byElement = new Map();
+  for (const c of shuffle(CHARACTERS)) if (!byElement.has(c.element)) byElement.set(c.element, c.id);
+  const team = [...byElement.values()].slice(0, teamSize);
+  for (const c of shuffle(CHARACTERS)) if (team.length < teamSize && !team.includes(c.id)) team.push(c.id);
+  return team;
+}
+
+/* ---------------------------------------------------------------- equipar itens */
+
+function loadSaved(key) {
+  try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; }
+}
+function save(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* sem storage */ }
+}
+
+function equipTeam(team, eyebrow, storeKey) {
+  return new Promise(resolve => {
+    const saved = loadSaved(storeKey);
+    const loadout = Object.fromEntries(team.map(id => [id, (saved[id] || []).filter(itemById).slice(0, MAX_ITEMS)]));
+    let current = team[0];
+    let filter = 'all';
+    $('#screen-equip').hidden = false;
+    $('#equip-eyebrow').textContent = eyebrow;
+
+    const toggle = itemId => {
+      const list = loadout[current];
+      const i = list.indexOf(itemId);
+      if (i >= 0) { list.splice(i, 1); sfx('click'); }
+      else if (list.length >= MAX_ITEMS) {
+        sfx('denied');
+        const slots = $('#equip-slots');
+        slots.classList.remove('shake'); void slots.offsetWidth; slots.classList.add('shake');
+        return;
+      } else { list.push(itemId); sfx('card'); }
+      render();
+    };
+
+    const renderTabs = () => {
+      $('#equip-tabs').innerHTML = team.map(id => {
+        const c = byId(id);
+        return `<button type="button" class="equip-tab" role="tab" data-id="${id}" aria-selected="${id === current}" style="--c:${c.colors.secondary}">
+          <img src="${photoUrl(c)}" alt="" style="object-position:${c.cardPos}">
+          <span><b>${c.name}</b><small>${loadout[id].length}/${MAX_ITEMS} itens</small></span>
+        </button>`;
+      }).join('');
+      $('#equip-tabs').querySelectorAll('.equip-tab').forEach(b => {
+        b.onclick = () => { current = b.dataset.id; sfx('click'); render(); };
+      });
+    };
+
+    const renderChar = () => {
+      const c = byId(current);
+      const ids = loadout[current];
+      const m = aggregateMods(ids);
+      const stat = (label, base, add = 0) => `<div><dt>${label}</dt><dd>${base + add}${add ? `<em class="${add > 0 ? 'up' : 'down'}">${add > 0 ? '+' : ''}${add}</em>` : ''}</dd></div>`;
+      $('#equip-char').style.setProperty('--c', c.colors.secondary);
+      $('#equip-char').innerHTML = `
+        <div class="equip-hero">
+          <img src="${photoUrl(c)}" alt="" style="object-position:${c.cardPos}">
+          <div><p class="equip-name">${c.name}</p><p class="equip-title">${ELEMENTS[c.element].icon} ${c.title}</p></div>
+        </div>
+        <div class="equip-slots" id="equip-slots">
+          ${Array.from({ length: MAX_ITEMS }, (_, i) => {
+            const item = itemById(ids[i]);
+            return item
+              ? `<button type="button" class="slot is-full" data-item="${item.id}" style="--cat:${CATEGORIES[item.cat].color}" title="Remover ${item.name}" aria-label="Remover ${item.name}">${item.icon}</button>`
+              : '<span class="slot" aria-hidden="true"></span>';
+          }).join('')}
+        </div>
+        <dl class="equip-stats">${stat('Vida', c.hp, m.hp || 0)}${stat('ATK', c.atk, m.atk || 0)}${stat('DEF', c.def, m.def || 0)}</dl>
+        <ul class="equip-effects">
+          ${c.passive ? `<li style="--cat:var(--gold)"><span>👑</span>${c.passive.desc}</li>` : ''}
+          ${ids.length ? ids.map(itemById).map(i => `<li style="--cat:${CATEGORIES[i.cat].color}"><span>${i.icon}</span>${i.desc}</li>`).join('') : '<li class="empty">Nenhum item ainda. Clique nos itens ao lado para equipar.</li>'}
+        </ul>`;
+      $('#equip-char').querySelectorAll('.slot.is-full').forEach(b => { b.onclick = () => toggle(b.dataset.item); });
+    };
+
+    const renderItems = () => {
+      const ids = loadout[current];
+      const full = ids.length >= MAX_ITEMS;
+      $('#equip-filters').innerHTML = [['all', 'Todos', '🎒', ITEMS.length], ...Object.entries(CATEGORIES).map(([k, v]) => [k, v.name, v.icon, ITEMS.filter(i => i.cat === k).length])]
+        .map(([k, name, icon, n]) => `<button type="button" class="filter" data-f="${k}" aria-pressed="${filter === k}">${icon} ${name} <small>${n}</small></button>`).join('');
+      $('#equip-filters').querySelectorAll('.filter').forEach(b => { b.onclick = () => { filter = b.dataset.f; sfx('click'); renderItems(); }; });
+      $('#item-grid').innerHTML = ITEMS.filter(i => filter === 'all' || i.cat === filter).map(i => {
+        const on = ids.includes(i.id);
+        return `<button type="button" class="item${on ? ' is-on' : ''}" data-id="${i.id}" aria-pressed="${on}" ${!on && full ? 'aria-disabled="true"' : ''} style="--cat:${CATEGORIES[i.cat].color}">
+          <span class="item-icon">${i.icon}</span>
+          <span class="item-text"><b>${i.name}</b><small>${i.desc}</small></span>
+          <span class="item-cat">${CATEGORIES[i.cat].name}</span>
+        </button>`;
+      }).join('');
+      $('#item-grid').querySelectorAll('.item').forEach(b => {
+        b.onclick = () => toggle(b.dataset.id);
+        b.onpointerenter = () => sfx('hover');
+      });
+    };
+
+    const render = () => { renderTabs(); renderChar(); renderItems(); };
+    render();
+
+    $('#equip-random').onclick = () => { loadout[current] = randomLoadout(); sfx('card'); render(); };
+    $('#equip-random-all').onclick = () => { for (const id of team) loadout[id] = randomLoadout(); sfx('card'); render(); };
+    $('#equip-clear').onclick = () => { loadout[current] = []; sfx('click'); render(); };
+    $('#equip-ok').onclick = () => {
+      sfx('click');
+      save(storeKey, { ...saved, ...loadout });
+      $('#screen-equip').hidden = true;
+      resolve(loadout);
+    };
+  });
+}
+
+/* ---------------------------------------------------------------- HUD */
+
+function buildPanel(side) {
+  const el = $(`#pp-${side}`);
+  el.style.setProperty('--side', SIDE_COLORS[side]);
+  el.innerHTML = `
+    <div class="pp-portrait"><img alt=""></div>
+    <div class="pp-info">
+      <div class="pp-row"><span class="pp-name"></span><span class="pp-owner"></span></div>
+      <div class="hpbar"><i class="hp-lag"></i><i class="hp-fill"></i><span class="hp-text"></span></div>
+      <div class="pp-meta"><div class="energy"></div><div class="statuses"></div></div>
+      <div class="pp-items"></div>
+    </div>
+    <div class="pp-deck"></div>`;
+}
+
+function renderHUD() {
+  for (const side of [0, 1]) {
+    const p = game.players[side];
+    const el = $(`#pp-${side}`);
+    const u = p.unit;
+    el.classList.toggle('is-active', game.turn === side && !game.over);
+    el.classList.toggle('is-empty', !u);
+    el.querySelector('.pp-owner').textContent = p.name;
+    el.querySelector('.pp-name').textContent = u ? u.char.name : '—';
+    const img = el.querySelector('.pp-portrait img');
+    const src = u ? photoUrl(u.char) : '';
+    if (img.getAttribute('src') !== src) {
+      if (src) { img.src = src; img.style.objectPosition = u.char.cardPos; } else img.removeAttribute('src');
+    }
+    const pct = u ? (u.hp / u.maxHp) * 100 : 0;
+    el.querySelector('.hp-fill').style.width = `${pct}%`;
+    el.querySelector('.hp-lag').style.width = `${pct}%`;
+    el.querySelector('.hp-text').textContent = u ? `${u.hp} / ${u.maxHp}` : '';
+    const bar = el.querySelector('.hpbar');
+    bar.classList.toggle('is-mid', pct <= 50 && pct > 25);
+    bar.classList.toggle('is-low', pct <= 25);
+    el.querySelector('.energy').innerHTML =
+      Array.from({ length: RULES.maxEnergy }, (_, i) => `<i class="${i < p.energy ? 'on' : ''}"></i>`).join('') + `<b>${p.energy}✦</b>`;
+    const st = [];
+    if (u?.stun) st.push('<span class="status stun">💫 Atordoado</span>');
+    if (u?.burn) st.push(`<span class="status burn">🔥 ${u.burn}</span>`);
+    if (u?.shield) st.push('<span class="status shield">🛡 Escudo</span>');
+    el.querySelector('.statuses').innerHTML = st.join('');
+    const itemsHTML = u ? itemIcons(u.items) : '';
+    const itemsEl = el.querySelector('.pp-items');
+    if (itemsEl.dataset.html !== itemsHTML) { itemsEl.innerHTML = itemsHTML; itemsEl.dataset.html = itemsHTML; }
+    const deck = el.querySelector('.pp-deck');
+    deck.innerHTML = Array.from({ length: teamSize }, (_, i) => `<i class="${i < p.defeated ? 'used' : ''}"></i>`).join('');
+    deck.title = `${teamSize - p.defeated} cartas restantes`;
+  }
+  $('#turn-round').textContent = `Rodada ${Math.max(1, Math.ceil(game.turnCount / 2))}`;
+  const who = $('#turn-who');
+  if (game.turn == null) { who.textContent = 'Invocação'; who.style.color = ''; return; }
+  const p = game.players[game.turn];
+  who.textContent = game.mode === 'cpu' ? (p.isCPU ? 'Vez da CPU' : 'Sua vez')
+    : game.mode === 'online' ? (p.isRemote ? `Vez de ${p.name}` : 'Sua vez')
+      : `Vez do ${p.name}`;
+  who.style.color = SIDE_COLORS[game.turn];
+}
+
+function log(html) {
+  const li = document.createElement('li');
+  li.innerHTML = html;
+  $('#log').prepend(li);
+  while ($('#log').children.length > 8) $('#log').lastElementChild.remove();
+}
+
+let bannerTimer = 0;
+function banner(text, small = '') {
+  const b = $('#banner');
+  b.innerHTML = (small ? `<small>${small}</small>` : '') + text;
+  b.classList.remove('show');
+  void b.offsetWidth;
+  b.classList.add('show');
+  clearTimeout(bannerTimer);
+  bannerTimer = setTimeout(() => b.classList.remove('show'), 1700);
+}
+
+function setPrompt(text) { $('#prompt').textContent = text; }
+function clearBottom() {
+  $('#hand').innerHTML = '';
+  $('#abilities').innerHTML = '';
+  setPrompt('');
+  choose = null;
+}
+
+/* ---------------------------------------------------------------- escolhas do jogador */
+
+let choose = null; // função chamada pelos atalhos de teclado
+
+function pickCard(side) {
+  const p = game.players[side];
+  return new Promise(resolve => {
+    const hand = $('#hand');
+    hand.innerHTML = '';
+    $('#abilities').innerHTML = '';
+    setPrompt(game.mode === 'cpu' ? 'Escolha uma carta para invocar' : `${p.name}, escolha uma carta para invocar`);
+    const slots = p.hand.map(byId).map(c => {
+      const card = makeCard(c, p.loadout[c.id]);
+      const s = slot(card, { label: `Invocar ${c.name}` });
+      onActivate(card, () => {
+        if (!choose) return;
+        choose = null;
+        sfx('click');
+        resolve({ id: c.id, card });
+      });
+      card.addEventListener('pointerenter', () => sfx('hover'));
+      hand.append(s);
+      return s;
+    });
+    fan(slots, 6, 0);
+    choose = i => hand.querySelectorAll('.card')[i]?.click();
+  });
+}
+
+function pickAbility(side) {
+  const p = game.players[side];
+  const u = p.unit;
+  return new Promise(resolve => {
+    const box = $('#abilities');
+    box.innerHTML = '';
+    setPrompt(game.mode === 'cpu' ? 'Escolha um poder' : `${p.name}: escolha um poder`);
+    u.char.abilities.forEach((a, i) => {
+      const b = document.createElement('button');
+      b.className = `ability${a.ult ? ' is-ult' : ''}`;
+      b.type = 'button';
+      b.style.setProperty('--c', ELEMENTS[u.char.element].color);
+      const tag = a.ult ? 'Supremo' : a.kind === 'heal' ? 'Cura' : a.kind === 'shield' ? 'Defesa' : `Ataque${a.hits > 1 ? ` ×${a.hits}` : ''}`;
+      const cost = costOf(u, a);
+      b.innerHTML = `
+        <span class="ability-tag">${tag}</span>
+        <span class="ability-head"><span class="ability-name">${a.name}</span>${costHTML(cost)}</span>
+        <span class="ability-desc">${a.desc}</span>
+        <kbd class="ability-key">${i + 1}</kbd>`;
+      const fullHp = a.kind === 'heal' && u.hp >= u.maxHp;
+      b.disabled = cost > p.energy || fullHp;
+      if (cost > p.energy) b.title = `Precisa de ${cost}✦ de energia`;
+      else if (fullHp) b.title = 'A vida já está cheia';
+      b.addEventListener('pointerenter', () => { if (!b.disabled) sfx('hover'); });
+      b.addEventListener('click', () => {
+        if (!choose) return;
+        choose = null;
+        sfx('click');
+        box.innerHTML = '';
+        setPrompt('');
+        resolve(a);
+      });
+      box.append(b);
+    });
+    choose = i => { const b = box.querySelectorAll('.ability')[i]; if (b && !b.disabled) b.click(); };
+  });
+}
+
+addEventListener('keydown', e => {
+  const n = Number(e.key);
+  if (choose && n >= 1 && n <= 9) choose(n - 1);
+});
+
+/* ---------------------------------------------------------------- regras */
+
+function makeUnit(c, items = []) {
+  const mods = aggregateMods(items);
+  if (c.passive) addMods(mods, c.passive.mods);
+  const hp = c.hp + (mods.hp || 0);
+  return {
+    char: c, items, mods, hp, maxHp: hp, atk: c.atk + (mods.atk || 0), def: c.def + (mods.def || 0),
+    stun: 0, burn: 0, burnDmg: 0, shield: 0, firstStrike: !!mods.firstStrike, lifeUsed: false,
+  };
+}
+
+const costOf = (u, a) => (a.cost === 0 ? 0 : Math.max(1, a.cost - (u.mods.discount || 0)));
+
+function elementMult(att, def) {
+  if (att === def) return 1;
+  const bonus = att.mods.elemBonus || 0;
+  if (BEATS[att.char.element] === def.char.element) return RULES.elementMult + bonus;
+  if (BEATS[def.char.element] === att.char.element && !bonus) return 1 / RULES.elementMult;
+  return 1;
+}
+
+/* Dano de um golpe, já com itens dos dois lados. Com random=false devolve
+   o valor esperado (usado pela CPU para comparar poderes). */
+function damage(att, def, ability, { shielded = false, random = true } = {}) {
+  const m = att.mods, dm = def.mods;
+  const hits = ability.hits || 1;
+  const base = Math.max(2, ability.power * att.atk / 12 - def.def * .6 / hits);
+  const eff = elementMult(att, def);
+  let mult = 1 + (m.dmg || 0);
+  if (ability.cost === 0) mult *= 1 + (m.basic || 0);
+  if (ability.ult) mult *= 1 + (m.ult || 0);
+  if (def.hp / def.maxHp < .35) mult *= 1 + (m.execute || 0);
+  if (att.firstStrike) mult *= 2;
+  const critChance = RULES.critChance + (m.crit || 0);
+  const critMult = RULES.critMult + (m.critMult || 0);
+  const crit = random && rng() < critChance;
+  const doubled = random && rng() < (m.double || 0);
+  const dodged = random && att !== def && rng() < (dm.dodge || 0);
+  let dmg = base * eff * mult * (1 - (dm.reduction || 0));
+  dmg *= random ? roll(.9, 1.1) * (crit ? critMult : 1) * (doubled ? 2 : 1)
+    : (1 + critChance * (critMult - 1)) * (1 + (m.double || 0)) * (1 - (dm.dodge || 0));
+  if (shielded) dmg *= RULES.shieldFactor;
+  return { dmg: dodged ? 0 : Math.max(1, Math.round(dmg)), crit, eff, doubled, dodged };
+}
+
+/* Tira vida respeitando o Gato de Sete Vidas. Devolve o dano real. */
+function hurtUnit(side, unit, amount) {
+  let dmg = Math.min(amount, unit.hp);
+  if (amount >= unit.hp && unit.mods.extraLife && !unit.lifeUsed) {
+    unit.lifeUsed = true;
+    dmg = unit.hp - 1;
+    arena.popText(side, 'Sete vidas! 🐈', 'super');
+    log(`O <b>Gato de Sete Vidas</b> salvou <b>${unit.char.name}</b>!`);
+  }
+  unit.hp -= dmg;
+  return dmg;
+}
+
+function healUnit(side, unit, amount) {
+  const h = Math.min(Math.round(amount), unit.maxHp - unit.hp);
+  if (h > 0) { unit.hp += h; arena.popText(side, `+${h}`, 'heal'); }
+  return h;
+}
+
+function check(run) { if (run !== game.run) throw ABORT; }
+
+/* Mostra "esperando o amigo…" enquanto a jogada dele não chega. */
+function showWaiting(text) { $('#waiting-text').textContent = text; $('#waiting').hidden = false; }
+function hideWaiting() { $('#waiting').hidden = true; }
+async function fromFriend(t, text, run) {
+  showWaiting(text);
+  try { return await net.expect(t); } finally { if (run === game.run) hideWaiting(); }
+}
+
+const validTeam = ids => {
+  const ok = Array.isArray(ids) && ids.length === teamSize && ids.every(id => byId(id)) && new Set(ids).size === ids.length;
+  if (!ok) throw new Error('Time inválido recebido do amigo.');
+  return ids;
+};
+const validLoadout = (team, lo) => Object.fromEntries(team.map(id => [
+  id, [...new Set((lo?.[id] || []).filter(x => itemById(x)))].slice(0, MAX_ITEMS),
+]));
+
+async function startGame(mode, online = null) {
+  unlockAudio();
+  sfx('click');
+  clearTimeout(demoTimer);
+  hideWaiting();
+  const run = ++game.run;
+  const me = online?.mySide ?? 0;
+  game = { run, mode, mySide: me, friend: online?.friend };
+  rng = online ? seededRandom(online.seed) : Math.random;
+  arena.clear();
+  arena.setMode('battle');
+  $('#screen-end').hidden = true;
+  $('#quit').hidden = false;
+  document.body.classList.add('in-battle');
+
+  try {
+    const names = mode === 'cpu' ? ['Você', 'CPU']
+      : mode === 'online' ? (me === 0 ? ['Você', online.friend] : [online.friend, 'Você'])
+        : ['Jogador 1', 'Jogador 2'];
+    const teams = [];
+    const loadouts = [];
+    if (mode === 'online') {
+      const other = 1 - me;
+      teams[me] = await pickTeam(`Escolha ${teamSize} cartas`, `X1 contra ${online.friend} · monte seu time`);
+      check(run);
+      net.send({ t: 'team', ids: teams[me] });
+      teams[other] = validTeam((await fromFriend('team', `${online.friend} está montando o time…`, run)).ids);
+      check(run);
+      loadouts[me] = await equipTeam(teams[me], `X1 contra ${online.friend}`, 'duelo-itens-p1');
+      check(run);
+      net.send({ t: 'equip', loadout: loadouts[me] });
+      loadouts[other] = validLoadout(teams[other], (await fromFriend('equip', `${online.friend} está equipando os itens…`, run)).loadout);
+      check(run);
+    } else {
+      teams[0] = await pickTeam(`Escolha ${teamSize} cartas`, mode === 'cpu' ? 'Monte seu time' : 'Jogador 1 · monte seu time');
+      check(run);
+      teams[1] = mode === 'cpu' ? cpuTeam() : await pickTeam(`Escolha ${teamSize} cartas`, 'Jogador 2 · monte seu time');
+      check(run);
+      loadouts[0] = await equipTeam(teams[0], mode === 'cpu' ? 'Seu time' : 'Jogador 1', 'duelo-itens-p1');
+      check(run);
+      loadouts[1] = mode === 'cpu'
+        ? Object.fromEntries(teams[1].map(id => [id, randomLoadout()]))
+        : await equipTeam(teams[1], 'Jogador 2', 'duelo-itens-p2');
+      check(run);
+    }
+
+    Object.assign(game, {
+      turn: null, turnCount: 0, over: false,
+      players: [0, 1].map(i => ({
+        name: names[i], isCPU: mode === 'cpu' && i === 1, isRemote: mode === 'online' && i !== me,
+        hand: teams[i], loadout: loadouts[i], unit: null, energy: RULES.startEnergy, defeated: 0, pendingShield: false,
+      })),
+    });
+    $('#hud').hidden = false;
+    $('#log').innerHTML = '';
+    clearBottom();
+    buildPanel(0); buildPanel(1);
+    renderHUD();
+
+    banner('Duelo!', mode === 'cpu' ? 'Você contra a CPU' : mode === 'online' ? `Você contra ${online.friend}` : 'Jogador 1 contra Jogador 2');
+    await wait(1200); check(run);
+    await summonFor(0, run);
+    await summonFor(1, run);
+    await battleLoop(run);
+  } catch (err) {
+    if (err === ABORT || run !== game.run) return;
+    console.error(err);
+    if (mode === 'online') { showMenu(); banner('Conexão perdida', 'X1 encerrado'); }
+  }
+}
+
+async function summonFor(side, run) {
+  const p = game.players[side];
+  let id, card, rect;
+  if (p.isCPU || p.isRemote) {
+    if (p.isCPU) {
+      setPrompt('A CPU está escolhendo…');
+      id = cpuPickCard(side);
+      await wait(700); check(run);
+    } else {
+      setPrompt(`${p.name} está escolhendo uma carta…`);
+      id = (await net.expect('card')).id;
+      check(run);
+      if (!p.hand.includes(id)) throw new Error('Carta inválida recebida do amigo.');
+    }
+    card = makeCard(byId(id), p.loadout[id]);
+    const w = Math.min(190, innerWidth * .3);
+    rect = { left: innerWidth / 2 - w / 2, top: -w * 1.6, width: w, height: w * 88 / 63 };
+  } else {
+    ({ id, card } = await pickCard(side));
+    check(run);
+    if (game.mode === 'online') net.send({ t: 'card', id });
+    rect = card.getBoundingClientRect();
+    card.closest('.card-slot').style.visibility = 'hidden';
+  }
+  const c = byId(id);
+  p.hand = p.hand.filter(x => x !== id);
+  const flying = flyCard(card, side, rect);
+  await wait(250);
+  $('#hand').innerHTML = '';
+  setPrompt('');
+  await flying; check(run);
+  log(`<b>${p.name}</b> invocou <b>${c.name}</b>!`);
+  const u = p.unit = makeUnit(c, p.loadout[id]);
+  if (u.mods.energyOnSummon) p.energy = Math.min(RULES.maxEnergy, p.energy + u.mods.energyOnSummon);
+  renderHUD();
+  await arena.summon(side, c); check(run);
+  arena.popText(side, c.title, 'info');
+  if (u.mods.startShield || p.pendingShield) {
+    p.pendingShield = false;
+    u.shield = 2;
+    arena.fighters[side]?.setShield(true);
+    sfx('shield');
+    renderHUD();
+  }
+  await wait(500); check(run);
+}
+
+async function battleLoop(run) {
+  let side = 0;
+  for (;;) {
+    await takeTurn(side, run); check(run);
+    const over = await resolveDeaths(run);
+    if (over) return;
+    side = 1 - side;
+  }
+}
+
+async function takeTurn(side, run) {
+  const p = game.players[side];
+  const u = p.unit;
+  const f = arena.fighters[side];
+  game.turn = side;
+  game.turnCount++;
+  p.energy = Math.min(RULES.maxEnergy, p.energy + RULES.energyPerTurn + (u.mods.energyPerTurn || 0));
+  if (u.shield && --u.shield === 0) {
+    f?.setShield(false);
+    log(`O escudo de <b>${u.char.name}</b> se desfez.`);
+  }
+  renderHUD();
+  sfx('turn');
+  await wait(450); check(run);
+
+  if (u.mods.regen && u.hp < u.maxHp) {
+    const h = healUnit(side, u, u.mods.regen);
+    log(`<b>${u.char.name}</b> bebeu água e recuperou ${h} de vida.`);
+    renderHUD();
+    await wait(500); check(run);
+  }
+
+  if (u.burn > 0) {
+    u.burn--;
+    hurtUnit(side, u, u.burnDmg);
+    sfx('burn');
+    arena.popText(side, `-${u.burnDmg}`);
+    arena.hurt(side, .5);
+    log(`<b>${u.char.name}</b> sofre ${u.burnDmg} de queimadura.`);
+    if (f) f.burning = u.burn > 0;
+    renderHUD();
+    await wait(700); check(run);
+    if (u.hp <= 0) return;
+  }
+
+  if (u.stun) {
+    u.stun = 0;
+    f?.setStunned(false);
+    sfx('stun');
+    arena.popText(side, 'Atordoado!', 'warn');
+    log(`<b>${u.char.name}</b> está atordoado e perdeu a vez.`);
+    renderHUD();
+    await wait(1100); check(run);
+    return;
+  }
+
+  let ability;
+  if (p.isRemote) {
+    setPrompt(`${p.name} está escolhendo um poder…`);
+    const { i } = await net.expect('ability');
+    check(run);
+    setPrompt('');
+    ability = u.char.abilities[i];
+    if (!ability) throw new Error('Poder inválido recebido do amigo.');
+  } else if (p.isCPU) {
+    setPrompt('A CPU está pensando…');
+    await wait(rand(700, 1100)); check(run);
+    setPrompt('');
+    ability = cpuChoose(side);
+  } else {
+    ability = await pickAbility(side);
+    check(run);
+    if (game.mode === 'online') net.send({ t: 'ability', i: u.char.abilities.indexOf(ability) });
+  }
+  await act(side, ability, run);
+}
+
+async function act(side, a, run) {
+  const me = game.players[side];
+  const u = me.unit;
+  me.energy -= costOf(u, a);
+  if (a.cost === 0) me.energy = Math.min(RULES.maxEnergy, me.energy + RULES.basicRefund);
+  renderHUD();
+  log(`<b>${u.char.name}</b> usou <b>${a.name}</b>.`);
+  if (a.ult) { await cutin(side, u, a); check(run); }
+  else arena.popText(side, a.name, 'info');
+
+  let targetSide = 1 - side;
+  if (a.effect?.type === 'backfire' && rng() < a.effect.chance * (u.mods.status ? .5 : 1)) {
+    targetSide = side;
+    banner('Deu ruim!', 'O deploy quebrou produção');
+    log(`O <b>${a.name}</b> voltou contra <b>${u.char.name}</b>!`);
+    await wait(900); check(run);
+  }
+  const target = game.players[targetSide].unit;
+  const shielded = a.kind === 'attack' && target.shield > 0;
+  const hits = a.hits || 1;
+  let landed = false;
+  let totalDealt = 0;
+
+  await arena.play(a, side, targetSide, i => {
+    if (run !== game.run) return;
+    if (a.kind === 'heal') {
+      const amount = healUnit(side, u, a.power * (1 + (u.mods.healBonus || 0)));
+      log(`<b>${u.char.name}</b> recuperou ${amount} de vida.`);
+    } else if (a.kind === 'shield') {
+      u.shield = 2;
+      arena.popText(side, 'Escudo!', 'info');
+    } else {
+      if (target.hp <= 0) return;
+      const r = damage(u, target, a, { shielded });
+      if (r.dodged) {
+        sfx('whoosh');
+        arena.popText(targetSide, 'Esquivou! 👟', 'info');
+        renderHUD();
+        return;
+      }
+      const dealt = hurtUnit(targetSide, target, r.dmg);
+      totalDealt += dealt;
+      landed = true;
+      const last = i === hits - 1;
+      arena.popText(targetSide, `-${r.dmg}`, a.ult && last ? 'crit mega' : r.crit || r.doubled ? 'crit' : '');
+      if (r.crit) { sfx('crit'); arena.popText(targetSide, 'Crítico!', 'super'); }
+      if (r.doubled) arena.popText(targetSide, 'Dano em dobro! 🪞', 'super');
+      if (targetSide !== side) {
+        // roubo de vida e espinhos
+        const steal = dealt * (u.mods.lifesteal || 0) + (u.mods.hitHeal || 0);
+        if (steal >= 1 && u.hp > 0) healUnit(side, u, steal);
+        const thorn = Math.round(dealt * (target.mods.thorns || 0));
+        if (thorn > 0 && u.hp > 0) {
+          hurtUnit(side, u, thorn);
+          arena.popText(side, `-${thorn} 🌵`);
+          arena.hurt(side, .4);
+        }
+      }
+      if (i === 0 && r.eff > 1) arena.popText(targetSide, 'Super efetivo!', 'super');
+      if (i === 0 && r.eff < 1) arena.popText(targetSide, 'Pouco efetivo…', 'info');
+      sfx('hit');
+      // golpes supremos e críticos arremessam o alvo longe
+      arena.hurt(targetSide, a.ult && last ? 2.6 : r.crit ? 1.5 : 1);
+    }
+    renderHUD();
+  });
+  check(run);
+  if (a.kind === 'attack') u.firstStrike = false;
+  if (a.effect?.type === 'leech' && totalDealt > 0 && u.hp > 0 && targetSide !== side) {
+    const h = healUnit(side, u, totalDealt * a.effect.ratio);
+    if (h) log(`<b>${u.char.name}</b> drenou ${h} de vida das sombras.`);
+  }
+
+  if (shielded) {
+    target.shield = 0;
+    arena.fighters[targetSide]?.setShield(false);
+    log(`O escudo de <b>${target.char.name}</b> quebrou.`);
+  }
+  if (landed && target.hp > 0 && a.effect) {
+    const fx = a.effect;
+    const tf = arena.fighters[targetSide];
+    if (fx.type === 'stun' && target.mods.stunImmune) {
+      arena.popText(targetSide, 'Imune! 🧬', 'info');
+    } else if (fx.type === 'burn' && target.mods.burnImmune) {
+      arena.popText(targetSide, 'Imune! 🧯', 'info');
+    } else if (fx.type === 'stun' && rng() < fx.chance + (u.mods.status || 0)) {
+      target.stun = 1;
+      tf?.setStunned(true, a.vfx === 'meeting');
+      sfx('stun');
+      const msg = { giantBadge: 'ACESSO NEGADO', meeting: 'Dormiu na reunião…' }[a.vfx] || 'Atordoado!';
+      arena.popText(targetSide, msg, 'warn');
+      log(`<b>${target.char.name}</b> ficou atordoado!`);
+    } else if (fx.type === 'drain') {
+      const foe = game.players[targetSide];
+      const taken = Math.min(foe.energy, fx.amount);
+      foe.energy -= taken;
+      me.energy = Math.min(RULES.maxEnergy, me.energy + taken);
+      if (taken) {
+        arena.popText(targetSide, `−${taken}✦`, 'warn');
+        log(`<b>${u.char.name}</b> roubou ${taken}✦ de energia de <b>${target.char.name}</b>.`);
+      }
+    } else if (fx.type === 'burn') {
+      target.burn = fx.turns;
+      target.burnDmg = fx.dmg;
+      if (tf) tf.burning = true;
+      arena.popText(targetSide, 'Queimando!', 'warn');
+      log(`<b>${target.char.name}</b> está pegando fogo!`);
+    }
+  }
+  // Isqueiro: qualquer ataque pode incendiar
+  if (landed && target.hp > 0 && targetSide !== side && !target.burn && !target.mods.burnImmune && rng() < (u.mods.ignite || 0)) {
+    target.burn = 3;
+    target.burnDmg = 5;
+    if (arena.fighters[targetSide]) arena.fighters[targetSide].burning = true;
+    arena.popText(targetSide, 'Isqueiro! 🔥', 'warn');
+    log(`O isqueiro de <b>${u.char.name}</b> pôs fogo em <b>${target.char.name}</b>!`);
+  }
+  renderHUD();
+  await wait(650); check(run);
+}
+
+async function resolveDeaths(run) {
+  for (const side of [0, 1]) {
+    const p = game.players[side];
+    const u = p.unit;
+    if (!u || u.hp > 0) continue;
+    p.unit = null;
+    p.defeated++;
+    log(`<b>${u.char.name}</b> foi derrotado!`);
+    if (u.mods.legacy) {
+      p.energy = Math.min(RULES.maxEnergy, p.energy + 4);
+      p.pendingShield = true;
+      log(`O <b>Testamento</b> de ${u.char.name} deixou +4✦ e um escudo para o próximo.`);
+    }
+    banner(`${u.char.name} caiu!`, 'K.O.');
+    renderHUD();
+    await arena.kill(side); check(run);
+    if (p.hand.length === 0) {
+      await gameOver(1 - side, run);
+      return true;
+    }
+    await wait(500); check(run);
+    await summonFor(side, run);
+  }
+  return false;
+}
+
+async function gameOver(winner, run) {
+  game.over = true;
+  game.turn = null;
+  clearBottom();
+  renderHUD();
+  const w = game.players[winner];
+  const youLost = (game.mode === 'cpu' && w.isCPU) || (game.mode === 'online' && w.isRemote);
+  if (youLost) sfx('lose');
+  await arena.celebrate(winner); check(run);
+  await wait(400); check(run);
+  $('#end-eyebrow').textContent = youLost ? (game.mode === 'online' ? `${w.name} levou essa` : 'A CPU levou essa') : 'Fim de jogo';
+  const title = $('#end-title');
+  title.textContent = game.mode !== 'pvp' ? (youLost ? 'Derrota' : 'Vitória!') : `${w.name} venceu!`;
+  rematch = { me: false, peer: false };
+  $('#btn-rematch').disabled = false;
+  $('#btn-rematch').textContent = 'Revanche';
+  title.classList.toggle('lose', youLost);
+  $('#end-sub').textContent = `${w.unit.char.name} foi o último de pé, com ${w.unit.hp} de vida.`;
+  $('#screen-end').hidden = false;
+  $('#quit').hidden = true;
+}
+
+/* ---------------------------------------------------------------- CPU */
+
+function cpuPickCard(side) {
+  const p = game.players[side];
+  const foe = game.players[1 - side].unit;
+  const cards = p.hand.map(byId);
+  if (foe) {
+    const strong = cards.find(c => BEATS[c.element] === foe.char.element);
+    if (strong && Math.random() < .75) return strong.id;
+    const safe = cards.filter(c => BEATS[foe.char.element] !== c.element);
+    if (safe.length) return safe[Math.floor(Math.random() * safe.length)].id;
+  }
+  return cards[Math.floor(Math.random() * cards.length)].id;
+}
+
+function cpuChoose(side) {
+  const p = game.players[side];
+  const u = p.unit;
+  const foe = game.players[1 - side].unit;
+  const all = u.char.abilities;
+  const usable = all.filter(a => costOf(u, a) <= p.energy && !(a.kind === 'heal' && u.hp >= u.maxHp));
+  const hpPct = u.hp / u.maxHp;
+
+  const heal = usable.find(a => a.kind === 'heal');
+  if (heal && hpPct < .45 && Math.random() < .85) return heal;
+  const shield = usable.find(a => a.kind === 'shield');
+  if (shield && !u.shield && hpPct < .75 && Math.random() < .4) return shield;
+
+  const attacks = usable.filter(a => a.kind === 'attack');
+  const basic = attacks.find(a => a.cost === 0) || attacks[0];
+  const biggest = all.filter(a => a.kind === 'attack').sort((x, y) => y.cost - x.cost)[0];
+  // às vezes guarda energia para o golpe supremo
+  const bigCost = biggest ? costOf(u, biggest) : 0;
+  if (biggest && p.energy < bigCost && p.energy + RULES.energyPerTurn >= bigCost && Math.random() < .35) return basic;
+
+  const scored = attacks.map(a => {
+    const per = damage(u, foe, a, { shielded: foe.shield > 0, random: false }).dmg;
+    let score = per * (a.hits || 1);
+    if (a.effect?.type === 'backfire') score *= 1 - a.effect.chance * 1.5;
+    if (a.effect?.type === 'stun' && !foe.stun) score += a.effect.chance * 14;
+    if (a.effect?.type === 'burn' && !foe.burn) score += a.effect.turns * a.effect.dmg * .8;
+    if (a.effect?.type === 'drain') score += a.effect.amount * 3;
+    if (score >= foe.hp) score += 60 - costOf(u, a); // golpe final, de preferência barato
+    return { a, score };
+  }).sort((x, y) => y.score - x.score);
+  if (!scored.length) return all[0];
+  if (scored.length > 1 && Math.random() < .2) return scored[1].a;
+  return scored[0].a;
+}
+
+/* ---------------------------------------------------------------- ligações */
+
+document.querySelectorAll('[data-start]').forEach(b => b.addEventListener('click', () => startGame(b.dataset.start)));
+$('#btn-rematch').addEventListener('click', () => {
+  if (game.mode !== 'online') { startGame(game.mode); return; }
+  rematch.me = true;
+  net.send({ t: 'rematch' });
+  $('#btn-rematch').disabled = true;
+  $('#btn-rematch').textContent = `Esperando ${game.friend}…`;
+  maybeRematch();
+});
+$('#btn-menu').addEventListener('click', () => { sfx('click'); showMenu(); });
+$('#quit').addEventListener('click', () => { sfx('click'); showMenu(); });
+$('#team-back').addEventListener('click', () => { sfx('click'); showMenu(); });
+$('#equip-back').addEventListener('click', () => { sfx('click'); showMenu(); });
+
+/* ---------------------------------------------------------------- X1 online: sala */
+
+let rematch = { me: false, peer: false };
+let online = { friend: '', isHost: false };
+const savedName = () => { try { return localStorage.getItem('duelo-nome') || ''; } catch { return ''; } };
+const myName = () => {
+  const name = $('#online-name').value.trim().slice(0, 20) || 'Jogador';
+  try { localStorage.setItem('duelo-nome', name); } catch { /* ok */ }
+  return name;
+};
+const onlineError = text => { $('#online-error').textContent = text; };
+const setStatus = text => {
+  const el = $('#online-status');
+  el.innerHTML = '<span class="spinner" aria-hidden="true"></span>';
+  el.append(text);
+};
+
+function showOnline(code = '') {
+  unlockAudio();
+  clearTimeout(demoTimer);
+  $('#screen-title').hidden = true;
+  $('#screen-online').hidden = false;
+  $('#online-room').hidden = true;
+  $('#online-choices').hidden = false;
+  onlineError('');
+  $('#online-name').value = savedName();
+  $('#online-code').value = code;
+  (savedName() ? (code ? $('#online-join') : $('#online-create')) : $('#online-name')).focus();
+}
+
+async function shareBase() {
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+  if (!local) return `${location.origin}/jogo/`;
+  try {
+    const info = await (await fetch('/api/info')).json();
+    return info.publicUrl || info.lan[0] || `${location.origin}/jogo/`;
+  } catch { return `${location.origin}/jogo/`; }
+}
+
+function maybeRematch() {
+  if (online.isHost && rematch.me && rematch.peer) startOnlineAsHost();
+}
+
+function startOnlineAsHost() {
+  const seed = Math.floor(Math.random() * 2 ** 32);
+  net.send({ t: 'start', seed });
+  $('#screen-online').hidden = true;
+  startGame('online', { seed, mySide: 0, friend: online.friend });
+}
+
+$('#online-create').addEventListener('click', async () => {
+  sfx('click');
+  onlineError('');
+  try { await net.create(myName()); } catch (e) { onlineError(`${e.message} O servidor do jogo está rodando?`); }
+});
+$('#online-join').addEventListener('click', async () => {
+  sfx('click');
+  const code = $('#online-code').value.trim().toUpperCase();
+  if (code.length !== 4) { onlineError('O código da sala tem 4 letras.'); return; }
+  onlineError('');
+  try { await net.join(code, myName()); } catch (e) { onlineError(`${e.message} O servidor do jogo está rodando?`); }
+});
+$('#online-code').addEventListener('keydown', e => { if (e.key === 'Enter') $('#online-join').click(); });
+$('#online-back').addEventListener('click', () => { sfx('click'); showMenu(); });
+$('#room-copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('#room-link').value); $('#room-copy').textContent = 'Copiado!'; } catch { $('#room-link').select(); }
+  setTimeout(() => { $('#room-copy').textContent = 'Copiar'; }, 1500);
+});
+
+net.on('created', async ({ code }) => {
+  online = { friend: '', isHost: true };
+  $('#online-choices').hidden = true;
+  $('#online-room').hidden = false;
+  $('#room-code').textContent = code;
+  $('#room-link').closest('.share').hidden = false;
+  setStatus('Esperando o amigo entrar…');
+  $('#room-link').value = `${await shareBase()}?sala=${code}`;
+});
+net.on('joined', ({ peer }) => {
+  online = { friend: peer, isHost: false };
+  $('#online-choices').hidden = true;
+  $('#online-room').hidden = false;
+  $('#room-code').textContent = $('#online-code').value.trim().toUpperCase();
+  $('#room-link').closest('.share').hidden = true;
+  setStatus(`Conectado com ${peer}. Começando…`);
+});
+net.on('peer-joined', ({ peer }) => {
+  online.friend = peer;
+  setStatus(`${peer} entrou! Começando…`);
+  sfx('summon');
+  setTimeout(startOnlineAsHost, 700);
+});
+net.on('start', ({ seed }) => {
+  $('#screen-online').hidden = true;
+  startGame('online', { seed, mySide: 1, friend: online.friend });
+});
+net.on('rematch', () => {
+  rematch.peer = true;
+  if (!$('#screen-end').hidden && !rematch.me) $('#end-sub').textContent = `${online.friend} quer revanche!`;
+  maybeRematch();
+});
+net.on('error', ({ message }) => onlineError(message));
+net.on('peer-left', () => {
+  if (game.mode === 'online') {
+    showMenu();
+    banner(`${online.friend || 'Seu amigo'} saiu`, 'X1 encerrado');
+  } else if (!$('#screen-online').hidden) {
+    setStatus('O amigo saiu. Esperando outro…');
+  }
+});
+net.on('disconnected', () => {
+  if (game.mode === 'online') { showMenu(); banner('Conexão perdida', 'X1 encerrado'); }
+});
+$('[data-online]').addEventListener('click', () => { sfx('click'); showOnline(); });
+
+const mute = $('#mute');
+const syncMute = () => {
+  mute.textContent = isMuted() ? '🔇' : '🔊';
+  mute.setAttribute('aria-pressed', String(isMuted()));
+};
+mute.addEventListener('click', () => { unlockAudio(); setMuted(!isMuted()); syncMute(); });
+syncMute();
+
+// ?debug expõe a arena no console para testar poderes isolados
+if (new URLSearchParams(location.search).has('debug')) window.duelo = { arena, CHARACTERS, get game() { return game; } };
+
+showMenu();
+
+// link de convite: ?sala=ABCD abre direto a tela de entrar na sala
+const invite = new URLSearchParams(location.search).get('sala');
+if (invite) showOnline(invite.toUpperCase().slice(0, 4));

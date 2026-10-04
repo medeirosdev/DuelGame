@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Duelo dos Parças</title>
+  <meta name="description" content="Jogo de cartas 3D com batalhas 1x1 entre os amigos.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚡</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="arena" aria-hidden="true"></canvas>
+  <div id="tint" aria-hidden="true"></div>
+  <div id="flash" aria-hidden="true"></div>
+  <div id="fx-layer" aria-hidden="true"></div>
+
+  <!-- MENU ---------------------------------------------------------------->
+  <section class="screen" id="screen-title">
+    <div class="title-wrap">
+      <p class="eyebrow">Jogo de cartas 3D</p>
+      <h1 class="logo">Duelo<br><span>dos Parças</span></h1>
+      <p class="tagline">Escolha uma carta, invoque seu amigo na arena e acabe com o outro na base do raio e do meteoro.</p>
+      <div class="menu-actions">
+        <button class="btn btn-primary" data-start="cpu">Jogar contra a CPU</button>
+        <button class="btn" data-online type="button">🌍 X1 online</button>
+        <button class="btn" data-start="pvp">2 jogadores (mesmo PC)</button>
+      </div>
+      <p class="elements-legend" aria-label="Vantagens de elemento">
+        <span>⚡ Raio</span> › <span>🌊 Água</span> › <span>🔥 Fogo</span> › <span>🌌 Cósmico</span> › <span>🪨 Terra</span> › <span>🌑 Sombra</span> › <span>⚡ Raio</span> · <span>👑 Realeza</span> não tem fraqueza
+      </p>
+    </div>
+    <div class="collection" id="collection" aria-label="Coleção de cartas"></div>
+    <p class="hint">Passe o mouse para inclinar · clique para ver o verso</p>
+  </section>
+
+  <!-- X1 ONLINE ------------------------------------------------------------>
+  <section class="screen" id="screen-online" hidden>
+    <div class="online-wrap">
+      <p class="eyebrow">X1 online</p>
+      <h2 class="team-title">Jogar com um amigo</h2>
+      <label class="field">
+        <span>Seu nome</span>
+        <input id="online-name" maxlength="20" autocomplete="nickname" placeholder="Como o amigo vai te ver">
+      </label>
+      <div class="online-choices" id="online-choices">
+        <div class="online-card">
+          <h3>Criar sala</h3>
+          <p>Você hospeda e manda o link pro amigo.</p>
+          <button class="btn btn-primary" id="online-create" type="button">Criar sala</button>
+        </div>
+        <div class="online-card">
+          <h3>Entrar numa sala</h3>
+          <p>Digite o código que o amigo mandou.</p>
+          <div class="join-row">
+            <input id="online-code" maxlength="4" placeholder="ABCD" autocomplete="off" aria-label="Código da sala">
+            <button class="btn" id="online-join" type="button">Entrar</button>
+          </div>
+        </div>
+      </div>
+      <div class="online-room" id="online-room" hidden>
+        <p class="room-label">Código da sala</p>
+        <p class="room-code" id="room-code">----</p>
+        <div class="share">
+          <p class="room-label">Mande este link pro seu amigo</p>
+          <div class="join-row">
+            <input id="room-link" readonly aria-label="Link da sala">
+            <button class="btn" id="room-copy" type="button">Copiar</button>
+          </div>
+        </div>
+        <p class="online-status" id="online-status"><span class="spinner" aria-hidden="true"></span>Esperando o amigo entrar…</p>
+      </div>
+      <p class="online-error" id="online-error" role="alert"></p>
+      <div class="menu-actions"><button class="btn" id="online-back" type="button">Voltar</button></div>
+    </div>
+  </section>
+
+  <!-- MONTAR TIME ----------------------------------------------------------->
+  <section class="screen" id="screen-team" hidden>
+    <div class="team-wrap">
+      <p class="eyebrow" id="team-eyebrow">Monte seu time</p>
+      <h2 class="team-title" id="team-title">Escolha 3 cartas</h2>
+      <div class="team-grid" id="team-grid"></div>
+      <div class="menu-actions">
+        <button class="btn btn-primary" id="team-ok" type="button" disabled>Confirmar time</button>
+        <button class="btn" id="team-back" type="button">Voltar</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- EQUIPAR ITENS ---------------------------------------------------------->
+  <section class="screen" id="screen-equip" hidden>
+    <div class="equip-wrap">
+      <header class="equip-head">
+        <p class="eyebrow" id="equip-eyebrow">Seu time</p>
+        <h2 class="team-title">Equipar itens</h2>
+        <p class="equip-sub">Até 6 itens por personagem. Misture ataque, defesa e assistência.</p>
+      </header>
+      <div class="equip-tabs" id="equip-tabs" role="tablist" aria-label="Personagens do time"></div>
+      <div class="equip-body">
+        <aside class="equip-char" id="equip-char" aria-live="polite"></aside>
+        <div class="equip-shop">
+          <div class="equip-filters" id="equip-filters" aria-label="Filtrar itens"></div>
+          <div class="item-grid" id="item-grid"></div>
+        </div>
+      </div>
+      <div class="menu-actions equip-actions">
+        <button class="btn" id="equip-random" type="button">🎲 Sortear este</button>
+        <button class="btn" id="equip-random-all" type="button">🎲 Sortear o time</button>
+        <button class="btn" id="equip-clear" type="button">Limpar</button>
+        <button class="btn btn-primary" id="equip-ok" type="button">Começar batalha</button>
+        <button class="btn" id="equip-back" type="button">Voltar</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- BATALHA ------------------------------------------------------------->
+  <section id="hud" hidden>
+    <header class="hud-top">
+      <div class="pp" id="pp-0"></div>
+      <div class="turn" id="turn"><span class="turn-round" id="turn-round">Rodada 1</span><span class="turn-who" id="turn-who"></span></div>
+      <div class="pp pp-right" id="pp-1"></div>
+    </header>
+
+    <ol class="log" id="log" aria-live="polite"></ol>
+
+    <div class="bottom">
+      <div class="prompt" id="prompt"></div>
+      <div class="hand" id="hand"></div>
+      <div class="abilities" id="abilities"></div>
+    </div>
+  </section>
+
+  <div class="banner" id="banner" aria-live="assertive"></div>
+  <div class="waiting" id="waiting" role="status" hidden><span class="spinner" aria-hidden="true"></span><span id="waiting-text"></span></div>
+  <div class="cutin" id="cutin" aria-hidden="true">
+    <div class="cutin-band">
+      <div class="cutin-photo"><img alt=""></div>
+      <div class="cutin-text"><small></small><strong></strong></div>
+    </div>
+  </div>
+
+  <!-- FIM ----------------------------------------------------------------->
+  <section class="screen" id="screen-end" hidden>
+    <div class="end-wrap">
+      <p class="eyebrow" id="end-eyebrow">Fim de jogo</p>
+      <h2 class="end-title" id="end-title">Vitória!</h2>
+      <p class="end-sub" id="end-sub"></p>
+      <div class="menu-actions">
+        <button class="btn btn-primary" id="btn-rematch">Revanche</button>
+        <button class="btn" id="btn-menu">Menu</button>
+      </div>
+    </div>
+  </section>
+
+  <button class="mute" id="mute" type="button" aria-pressed="false" title="Som">🔊</button>
+  <button class="quit" id="quit" type="button" title="Voltar ao menu" hidden>✕</button>
+
+  <noscript><p class="noscript">Este jogo precisa de JavaScript.</p></noscript>
+  <script type="module" src="js/game.js"></script>
+</body>
+</html>
