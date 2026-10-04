@@ -2,7 +2,7 @@
    Regras, turnos, IA da CPU e interface (cartas, time, HUD, habilidades).
    ========================================================================== */
 
-import { Arena, wait } from './arena.js';
+import { Arena, wait, setTimeScale, THEMES } from './arena.js';
 import { CHARACTERS, ELEMENTS, BEATS, RULES, TEAM_SIZE, byId, photoUrl, artReady } from './data.js';
 import { sfx, unlockAudio, isMuted, setMuted } from './sfx.js';
 import { ITEMS, CATEGORIES, MAX_ITEMS, itemById, aggregateMods, addMods, randomLoadout } from './items.js';
@@ -41,7 +41,7 @@ const itemIcons = (ids = []) => ids.map(id => itemById(id)).filter(Boolean)
 function cardHTML(c, items = []) {
   const el = ELEMENTS[c.element];
   const beats = ELEMENTS[BEATS[c.element]];
-  const beatsText = beats ? `vence ${beats.icon}` : '👑 sem fraqueza';
+  const beatsText = c.hunts ? `caça ${ELEMENTS[c.hunts.element].icon}` : beats ? `vence ${beats.icon}` : '👑 sem fraqueza';
   return `
     <div class="card-face card-front">
       <div class="card-inner">
@@ -203,6 +203,10 @@ function buildCollection() {
 
 let demoTimer = 0;
 function showMenu() {
+  setTimeScale(1);
+  arena.replayView(null);
+  $('#replay').hidden = true;
+  document.body.classList.remove('replaying');
   const wasOnline = game.mode === 'online' || net.connected;
   game.run++;
   game.mode = null;
@@ -210,6 +214,7 @@ function showMenu() {
   hideWaiting();
   arena.clear();
   arena.setMode('menu');
+  arena.setTheme(THEMES[Math.floor(Math.random() * THEMES.length)].id);
   document.body.classList.remove('in-battle');
   for (const id of ['#hud', '#screen-end', '#screen-team', '#screen-equip', '#screen-online', '#quit']) $(id).hidden = true;
   $('#screen-title').hidden = false;
@@ -436,6 +441,7 @@ function renderHUD() {
     if (u?.stun) st.push('<span class="status stun">💫 Atordoado</span>');
     if (u?.burn) st.push(`<span class="status burn">🔥 ${u.burn}</span>`);
     if (u?.shield) st.push('<span class="status shield">🛡 Escudo</span>');
+    if (u?.cauterized) st.push(`<span class="status burn">🚫🩹 ${u.cauterized}</span>`);
     el.querySelector('.statuses').innerHTML = st.join('');
     const itemsHTML = u ? itemIcons(u.items) : '';
     const itemsEl = el.querySelector('.pp-items');
@@ -560,14 +566,25 @@ function makeUnit(c, items = []) {
   const hp = c.hp + (mods.hp || 0);
   return {
     char: c, items, mods, hp, maxHp: hp, atk: c.atk + (mods.atk || 0), def: c.def + (mods.def || 0),
-    stun: 0, burn: 0, burnDmg: 0, shield: 0, firstStrike: !!mods.firstStrike, lifeUsed: false,
+    stun: 0, burn: 0, burnDmg: 0, shield: 0, cauterized: 0, firstStrike: !!mods.firstStrike, lifeUsed: false,
   };
 }
 
 const costOf = (u, a) => (a.cost === 0 ? 0 : Math.max(1, a.cost - (u.mods.discount || 0)));
 
+const hunting = (att, def) => att.char.hunts?.element === def.char.element;
+
 function elementMult(att, def) {
   if (att === def) return 1;
+  if (hunting(att, def)) return att.char.hunts.mult;
+  if (hunting(def, att)) return def.char.hunts.resist ?? 1; // a presa mal arranha o caçador
+  // o caçador é fraco contra quem não é a presa (e vice-versa)
+  const frag = (att.char.fragile ? att.char.fragile.dealt : 1)
+    * (def.char.fragile && !hunting(def, att) ? def.char.fragile.taken : 1);
+  return frag * baseElementMult(att, def);
+}
+
+function baseElementMult(att, def) {
   const bonus = att.mods.elemBonus || 0;
   if (BEATS[att.char.element] === def.char.element) return RULES.elementMult + bonus;
   if (BEATS[def.char.element] === att.char.element && !bonus) return 1 / RULES.elementMult;
@@ -590,7 +607,8 @@ function damage(att, def, ability, { shielded = false, random = true } = {}) {
   const critMult = RULES.critMult + (m.critMult || 0);
   const crit = random && rng() < critChance;
   const doubled = random && rng() < (m.double || 0);
-  const dodged = random && att !== def && rng() < (dm.dodge || 0);
+  // ninguém escapa do caçador; cauterizado também não esquiva
+  const dodged = random && att !== def && !hunting(att, def) && !def.cauterized && rng() < (dm.dodge || 0);
   let dmg = base * eff * mult * (1 - (dm.reduction || 0));
   dmg *= random ? roll(.9, 1.1) * (crit ? critMult : 1) * (doubled ? 2 : 1)
     : (1 + critChance * (critMult - 1)) * (1 + (m.double || 0)) * (1 - (dm.dodge || 0));
@@ -612,6 +630,7 @@ function hurtUnit(side, unit, amount) {
 }
 
 function healUnit(side, unit, amount) {
+  if (unit.cauterized > 0) { arena.popText(side, 'Cauterizado! 🔥', 'warn'); return 0; }
   const h = Math.min(Math.round(amount), unit.maxHp - unit.hp);
   if (h > 0) { unit.hp += h; arena.popText(side, `+${h}`, 'heal'); }
   return h;
@@ -645,6 +664,11 @@ async function startGame(mode, online = null) {
   const me = online?.mySide ?? 0;
   game = { run, mode, mySide: me, friend: online?.friend };
   rng = online ? seededRandom(online.seed) : Math.random;
+  setTimeScale(1);
+  arena.replayView(null);
+  // arena sorteada (no online sai igual para os dois, pela semente)
+  const theme = arena.setTheme(THEMES[Math.floor(rng() * THEMES.length)].id);
+  game.theme = theme;
   arena.clear();
   arena.setMode('battle');
   $('#screen-end').hidden = true;
@@ -695,7 +719,7 @@ async function startGame(mode, online = null) {
     buildPanel(0); buildPanel(1);
     renderHUD();
 
-    banner('Duelo!', mode === 'cpu' ? 'Você contra a CPU' : mode === 'online' ? `Você contra ${online.friend}` : 'Jogador 1 contra Jogador 2');
+    banner('Duelo!', `${theme.name} · ${mode === 'cpu' ? 'Você contra a CPU' : mode === 'online' ? `Você contra ${online.friend}` : 'Jogador 1 contra Jogador 2'}`);
     await wait(1200); check(run);
     await summonFor(0, run);
     await summonFor(1, run);
@@ -779,7 +803,9 @@ async function takeTurn(side, run) {
   sfx('turn');
   await wait(450); check(run);
 
-  if (u.mods.regen && u.hp < u.maxHp) {
+  const cauterized = u.cauterized > 0;
+  if (cauterized) u.cauterized--;
+  if (u.mods.regen && u.hp < u.maxHp && !cauterized) {
     const h = healUnit(side, u, u.mods.regen);
     log(`<b>${u.char.name}</b> bebeu água e recuperou ${h} de vida.`);
     renderHUD();
@@ -850,6 +876,7 @@ async function act(side, a, run) {
   }
   const target = game.players[targetSide].unit;
   const shielded = a.kind === 'attack' && target.shield > 0;
+  game.finalBlow = null;
   const hits = a.hits || 1;
   let landed = false;
   let totalDealt = 0;
@@ -899,6 +926,8 @@ async function act(side, a, run) {
   });
   check(run);
   if (a.kind === 'attack') u.firstStrike = false;
+  // guarda o golpe que derrubou alguém, para o replay se for o último
+  if (target.hp <= 0 && targetSide !== side) game.finalBlow = { side, targetSide, ability: a, targetChar: target.char, casterChar: u.char };
   if (a.effect?.type === 'leech' && totalDealt > 0 && u.hp > 0 && targetSide !== side) {
     const h = healUnit(side, u, totalDealt * a.effect.ratio);
     if (h) log(`<b>${u.char.name}</b> drenou ${h} de vida das sombras.`);
@@ -939,6 +968,13 @@ async function act(side, a, run) {
       arena.popText(targetSide, 'Queimando!', 'warn');
       log(`<b>${target.char.name}</b> está pegando fogo!`);
     }
+  }
+  // o caçador cauteriza a presa: sem cura nem regeneração por alguns turnos
+  if (landed && target.hp > 0 && targetSide !== side && hunting(u, target)) {
+    target.cauterized = u.char.hunts.cauterize;
+    sfx('burn');
+    arena.popText(targetSide, 'Cauterizado! 🔥', 'warn');
+    log(`<b>${u.char.name}</b> cauterizou <b>${target.char.name}</b>: sem cura por ${target.cauterized} turnos.`);
   }
   // Isqueiro: qualquer ataque pode incendiar
   if (landed && target.hp > 0 && targetSide !== side && !target.burn && !target.mods.burnImmune && rng() < (u.mods.ignite || 0)) {
@@ -984,6 +1020,11 @@ async function gameOver(winner, run) {
   clearBottom();
   renderHUD();
   const w = game.players[winner];
+  const fb = game.finalBlow;
+  if (fb && fb.side === winner && arena.fighters[winner]) {
+    await replayFinalBlow(fb, run);
+    check(run);
+  }
   const youLost = (game.mode === 'cpu' && w.isCPU) || (game.mode === 'online' && w.isRemote);
   if (youLost) sfx('lose');
   await arena.celebrate(winner); check(run);
@@ -1000,6 +1041,44 @@ async function gameOver(winner, run) {
   $('#quit').hidden = true;
 }
 
+/* ---------------------------------------------------------------- replay do golpe final */
+
+let replaySkip = false;
+async function replayFinalBlow({ side, targetSide, ability, targetChar, casterChar }, run) {
+  replaySkip = false;
+  $('#replay-title').textContent = `${casterChar.name} · ${ability.name}`;
+  $('#replay').hidden = false;
+  document.body.classList.add('replaying');
+  try {
+    await wait(500); check(run);
+    await arena.placeFighter(targetSide, targetChar); check(run);
+    arena.replayView(side, targetSide);
+    await wait(700); check(run);
+    setTimeScale(.6);
+    const hits = ability.hits || 1;
+    await arena.play(ability, side, targetSide, i => {
+      const last = i === hits - 1;
+      arena.hurt(targetSide, last && ability.ult ? 2.6 : last ? 1.8 : 1);
+      if (last && !replaySkip) {
+        // tempo quase parando no impacto final
+        setTimeScale(.12);
+        sfx('crit');
+        setTimeout(() => { if (!replaySkip && run === game.run) setTimeScale(.5); }, 1700);
+      }
+    });
+    check(run);
+    await arena.kill(targetSide);
+    check(run);
+  } finally {
+    setTimeScale(1);
+    arena.replayView(null);
+    $('#replay').hidden = true;
+    document.body.classList.remove('replaying');
+  }
+}
+
+$('#replay-skip').addEventListener('click', () => { replaySkip = true; setTimeScale(6); });
+
 /* ---------------------------------------------------------------- CPU */
 
 function cpuPickCard(side) {
@@ -1007,7 +1086,7 @@ function cpuPickCard(side) {
   const foe = game.players[1 - side].unit;
   const cards = p.hand.map(byId);
   if (foe) {
-    const strong = cards.find(c => BEATS[c.element] === foe.char.element);
+    const strong = cards.find(c => c.hunts?.element === foe.char.element) || cards.find(c => BEATS[c.element] === foe.char.element);
     if (strong && Math.random() < .75) return strong.id;
     const safe = cards.filter(c => BEATS[foe.char.element] !== c.element);
     if (safe.length) return safe[Math.floor(Math.random() * safe.length)].id;
@@ -1020,7 +1099,7 @@ function cpuChoose(side) {
   const u = p.unit;
   const foe = game.players[1 - side].unit;
   const all = u.char.abilities;
-  const usable = all.filter(a => costOf(u, a) <= p.energy && !(a.kind === 'heal' && u.hp >= u.maxHp));
+  const usable = all.filter(a => costOf(u, a) <= p.energy && !(a.kind === 'heal' && (u.hp >= u.maxHp || u.cauterized)));
   const hpPct = u.hp / u.maxHp;
 
   const heal = usable.find(a => a.kind === 'heal');

@@ -24,20 +24,33 @@ export const ease = {
   },
 };
 
-export const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+/* Relógio do jogo: avança junto com a renderização e pode ser desacelerado
+   (câmera lenta do replay). Tweens e esperas seguem este relógio. */
+let simNow = 0;
+let timeScale = 1;
+export const getTimeScale = () => timeScale;
+export function setTimeScale(scale) { timeScale = scale; }
 
-/* Tweens movidos pelo loop de renderização (arena.frame chama updateTweens). */
+const timers = new Set();
+export const wait = ms => new Promise(resolve => { timers.add({ until: simNow + ms, resolve }); });
+
 const tweens = new Set();
 export function tween(ms, fn, e = ease.inOut) {
   return new Promise(resolve => {
-    tweens.add({ start: performance.now(), ms, fn, e, resolve });
+    tweens.add({ start: simNow, ms, fn, e, resolve });
   });
 }
-export function updateTweens(now) {
+
+/* Chamado a cada quadro com o tempo real decorrido (ms). */
+export function updateTweens(realMs) {
+  simNow += realMs * timeScale;
   for (const tw of tweens) {
-    const t = Math.min(1, (now - tw.start) / tw.ms);
+    const t = Math.min(1, (simNow - tw.start) / tw.ms);
     tw.fn(tw.e(t), t);
     if (t >= 1) { tweens.delete(tw); tw.resolve(); }
+  }
+  for (const tm of timers) {
+    if (simNow >= tm.until) { timers.delete(tm); tm.resolve(); }
   }
 }
 
@@ -133,6 +146,38 @@ export function makeCrown(scale = 1) {
   g.scale.setScalar(scale);
   return g;
 }
+
+/* Celular: corpo, tela (textura opcional) e câmeras atrás. */
+export function makePhone({ w = .3, h = .62, color = '#16181f', screen = null, glow = 1.2 } = {}) {
+  const g = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({ color, metalness: .7, roughness: .25 });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, w * .1), bodyMat);
+  g.add(body);
+  const screenMat = screen
+    ? new THREE.MeshBasicMaterial({ map: screen, color: hdr('#ffffff', glow) })
+    : new THREE.MeshBasicMaterial({ color: hdr('#4d8dff', glow * .8) });
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(w * .9, h * .93), screenMat);
+  face.position.z = w * .051;
+  g.add(face);
+  const lens = new THREE.MeshStandardMaterial({ color: '#05060a', metalness: .9, roughness: .1 });
+  for (let i = 0; i < 3; i++) {
+    const cam = new THREE.Mesh(new THREE.CylinderGeometry(w * .07, w * .07, w * .04, 14), lens);
+    cam.rotation.x = Math.PI / 2;
+    cam.position.set(-w * .3, h * .38 - i * w * .2, -w * .065);
+    g.add(cam);
+  }
+  return g;
+}
+
+/* Tela azul com o logo, usada nos celulares que orbitam e caem. */
+export const galaxyScreen = canvasTexture(128, 256, (g, w, h) => {
+  const grad = g.createLinearGradient(0, 0, w, h);
+  grad.addColorStop(0, '#0b1a6b'); grad.addColorStop(1, '#4d8dff');
+  g.fillStyle = grad; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#fff'; g.font = 'bold 17px sans-serif'; g.textAlign = 'center';
+  g.fillText('SAMSUNG', w / 2, h / 2 + 6);
+});
+galaxyScreen.userData.shared = true;
 
 export function dispose(obj) {
   obj.traverse(o => {

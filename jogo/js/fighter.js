@@ -5,7 +5,7 @@
    ========================================================================== */
 
 import * as THREE from 'three';
-import { V, rand, ease, tween, wait, hdr, glowTexture, glowSprite, canvasTexture, makeCrown, dispose } from './util.js';
+import { V, rand, ease, tween, wait, hdr, glowTexture, glowSprite, canvasTexture, makeCrown, makePhone, galaxyScreen, dispose } from './util.js';
 import { ELEMENTS } from './data.js';
 import { sfx } from './sfx.js';
 
@@ -62,6 +62,7 @@ export class Fighter {
 
     if (look.entity) this.buildEntity();
     else if (look.dog) this.buildDog(look, face);
+    else if (look.shark) this.buildShark(look, face);
     else this.buildHuman(look, B, face);
 
     for (const extra of look.extras || []) this[`extra_${extra}`]?.(look, B);
@@ -103,7 +104,7 @@ export class Fighter {
       body.add(this.core);
 
       // braços (pivô no ombro)
-      const longSleeve = look.top.type !== 'tee';
+      const longSleeve = !['tee', 'shortShirt', 'shirtless'].includes(look.top.type);
       this.arms = [-1, 1].map(s => {
         const sx = s * (.34 * B + .13);
         add(new THREE.SphereGeometry(.17 * Math.sqrt(B), 20, 14), m.top, sx, 1.76, 0);
@@ -206,6 +207,57 @@ export class Fighter {
       const a = (i / 7) * Math.PI * 2;
       add(new THREE.SphereGeometry(.12, 12, 10), fur, Math.cos(a) * .2, R * .9, Math.sin(a) * .2 - .08, head);
     }
+  }
+
+  /* ---------------------------------------------------------------- tubarão de pelúcia (Tuba) */
+  buildShark(look, face) {
+    const { add, mats: m, body } = this;
+    const plush = m.skin;
+    const belly = new THREE.MeshStandardMaterial({ color: '#f4f7fb', roughness: 1 });
+    const RB = .82;
+    this.hop = true;
+
+    // o corpo inteiro é uma bolinha: ela também é a "cabeça"
+    const head = this.head = new THREE.Group();
+    head.position.set(0, RB + .05, 0);
+    body.add(head);
+    add(new THREE.SphereGeometry(RB, 44, 32), plush, 0, 0, 0, head).scale.set(1, .94, .96);
+    add(new THREE.SphereGeometry(RB * .98, 36, 16, 0, Math.PI * 2, Math.PI * .68, Math.PI * .32), belly, 0, -.02, 0, head);
+    const phiLen = Math.PI * .74;
+    this.faceMat = new THREE.MeshStandardMaterial({
+      map: face, emissive: 0xffffff, emissiveMap: face, emissiveIntensity: .45, roughness: .9, transparent: true, color: 0xe4e4e4,
+    });
+    add(new THREE.SphereGeometry(RB * 1.012, 48, 32, Math.PI / 2 - phiLen / 2, phiLen, Math.PI * .14, Math.PI * .7), this.faceMat, 0, 0, 0, head)
+      .scale.set(1, .94, .96);
+    // barbatana dorsal, alcinha e rabo
+    const dorsal = add(new THREE.ConeGeometry(.2, .42, 16), plush, 0, RB * .92, -.18, head);
+    dorsal.rotation.x = -.45;
+    dorsal.scale.z = .45;
+    add(new THREE.TorusGeometry(.07, .022, 8, 16), plush, 0, RB * .97, .2, head);
+    this.tail = new THREE.Group();
+    this.tail.position.set(0, 0, -RB * .9);
+    head.add(this.tail);
+    for (const s of [-1, 1]) {
+      const fin = add(new THREE.ConeGeometry(.16, .42, 12), plush, 0, s * .16, -.16, this.tail);
+      fin.rotation.x = s * -2.2;
+      fin.scale.x = .4;
+    }
+    this.core = new THREE.Object3D();
+    this.core.position.set(0, RB, RB * .7);
+    body.add(this.core);
+
+    // nadadeiras laterais como "braços" (batem nas animações de ataque)
+    this.arms = [-1, 1].map(s => {
+      const pivot = new THREE.Group();
+      pivot.position.set(s * RB * .92, RB - .05, .05);
+      body.add(pivot);
+      const fin = add(new THREE.ConeGeometry(.16, .5, 12), plush, s * .06, -.22, 0, pivot);
+      fin.rotation.set(Math.PI, 0, s * -.5);
+      fin.scale.z = .4;
+      const fist = add(new THREE.SphereGeometry(.07, 10, 8), plush, s * .16, -.44, 0, pivot);
+      pivot.rotation.z = s * .4;
+      return { pivot, fist, s };
+    });
   }
 
   /* ---------------------------------------------------------------- ente cósmico (Entidade ATM) */
@@ -323,6 +375,19 @@ export class Fighter {
         collar.rotation.set(-.4, 0, s * -.6);
       }
       for (let i = 0; i < 3; i++) add(new THREE.SphereGeometry(.016, 8, 6), m.dark, .045, 1.62 - i * .14, front + .005);
+    } else if (type === 'shirtless') {
+      // sem camisa: só o contorno do peitoral e do abdômen
+      const line = new THREE.MeshStandardMaterial({ color: new THREE.Color(look.top.color).multiplyScalar(.82), roughness: .7 });
+      add(new THREE.BoxGeometry(.012, .26, .01), line, 0, 1.36, front + .005);
+      for (const s of [-1, 1]) add(new THREE.TorusGeometry(.11, .01, 6, 16, Math.PI), line, s * .12, 1.62, front + .004).rotation.z = Math.PI;
+    } else if (type === 'shortShirt') {
+      // camisa de botão de manga curta: gola, botões brancos e bolso
+      for (const s of [-1, 1]) {
+        const collar = add(new THREE.BoxGeometry(.15, .07, .04), m.top, s * .09, 1.86, .17);
+        collar.rotation.set(-.5, 0, s * -.65);
+      }
+      for (let i = 0; i < 4; i++) add(new THREE.SphereGeometry(.018, 8, 6), m.white, 0, 1.72 - i * .14, front + .005);
+      add(new THREE.BoxGeometry(.13, .14, .02), m.top, -.15 * B, 1.6, front - .005);
     } else if (type === 'jacket') {
       add(new THREE.BoxGeometry(.2 * B, .62, .04), m.inner, 0, 1.42, front - .005);
       for (const s of [-1, 1]) {
@@ -513,6 +578,53 @@ export class Fighter {
     }
   }
 
+  extra_skate() {
+    const deck = this.skate = new THREE.Group();
+    deck.position.y = .1;
+    const wood = new THREE.MeshStandardMaterial({ color: '#c8873f', roughness: .6 });
+    const grip = new THREE.MeshStandardMaterial({ color: '#1b1b1f', roughness: 1 });
+    const metal = new THREE.MeshStandardMaterial({ color: '#b9bcc4', metalness: .9, roughness: .3 });
+    const wheel = new THREE.MeshStandardMaterial({ color: '#ffb347', roughness: .4, emissive: '#ff7a1a', emissiveIntensity: .3 });
+    const board = new THREE.Mesh(new THREE.CapsuleGeometry(.24, .9, 6, 16), wood);
+    board.rotation.x = Math.PI / 2;
+    board.scale.set(1, 1, .14);
+    deck.add(board);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(.44, .012, 1.1), grip);
+    top.position.y = .035;
+    deck.add(top);
+    for (const z of [-.42, .42]) {
+      const truck = new THREE.Mesh(new THREE.BoxGeometry(.4, .05, .08), metal);
+      truck.position.set(0, -.07, z);
+      deck.add(truck);
+      for (const x of [-.2, .2]) {
+        const w = new THREE.Mesh(new THREE.CylinderGeometry(.065, .065, .06, 16), wheel);
+        w.rotation.z = Math.PI / 2;
+        w.position.set(x, -.1, z);
+        deck.add(w);
+      }
+    }
+    deck.traverse(o => { o.castShadow = true; });
+    this.root.add(deck);
+    this.lift = .12; // em pé em cima do skate
+  }
+
+  extra_phone() {
+    // celular vermelho na mão de selfie
+    const arm = this.arms[this.side === 0 ? 0 : 1];
+    const phone = makePhone({ w: .16, h: .32, color: this.char.colors.accent });
+    phone.position.set(0, -.8, .06);
+    phone.rotation.set(-.3, Math.PI, 0);
+    arm.pivot.add(phone);
+  }
+
+  extra_phones() {
+    for (let i = 0; i < 3; i++) {
+      const phone = makePhone({ w: .22, h: .44, screen: galaxyScreen, color: i === 1 ? '#c9ccd6' : '#16181f' });
+      this.root.add(phone);
+      this.orbiters.push({ obj: phone, radius: 1.2, height: 1.4 + i * .38, bob: .1, speed: .8, offset: (i / 3) * Math.PI * 2, face: true });
+    }
+  }
+
   extra_codeScreens() {
     const lines = ['if (bug) {', '  deploy();', '}', 'git push -f', 'npm run boom', 'SELECT *', 'await cafe()'];
     for (let i = 0; i < 3; i++) {
@@ -562,7 +674,11 @@ export class Fighter {
   update(t, dt) {
     if (this.dead) return;
     const p = this.phase + t;
-    this.body.position.y = (this.hover || 0) + Math.sin(p * 2.2) * (this.hover ? .12 : .04);
+    this.body.position.y = this.hop
+      ? Math.abs(Math.sin(p * 3.2)) * .24 // pelúcia andando aos pulinhos
+      : (this.hover || 0) + (this.lift || 0) + Math.sin(p * 2.2) * (this.hover ? .12 : .04);
+    if (this.hop) this.head.scale.set(1, .94 + Math.abs(Math.cos(p * 3.2)) * .08, 1);
+    if (this.skate && !this.posing) this.skate.rotation.z = Math.sin(p * 1.6) * .04;
     if (this.codeRings) for (const ring of this.codeRings) ring.rotation.y += dt * ring.userData.speed;
     if (this.gem) this.gem.rotation.y += dt * 2;
     this.head.rotation.y = Math.sin(p * .7) * .14;
@@ -574,7 +690,7 @@ export class Fighter {
       }
     }
     if (this.tie) this.tie.rotation.z = Math.sin(p * 2.4) * .12;
-    if (this.tail) this.tail.rotation.z = Math.sin(p * 9) * .5;
+    if (this.tail) this.tail.rotation[this.hop ? 'y' : 'z'] = Math.sin(p * 9) * .5;
     if (this.ears) this.ears.forEach((ear, i) => { ear.rotation.x = Math.sin(p * 3 + i) * .12; });
     if (this.crown) this.crown.rotation.y += dt * .6;
     if (this.tails) this.tails.forEach((tail, i) => { tail.rotation.x = .5 + Math.sin(p * 6 + i) * .25; });

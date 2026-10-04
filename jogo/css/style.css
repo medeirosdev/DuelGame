@@ -84,6 +84,7 @@ body.in-battle .quit { top: auto; bottom: 14px; }
   padding: 24px 16px;
 }
 #screen-title {
+  overflow-x: hidden;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
   gap: 32px; align-items: center; padding-inline: max(16px, 6vw);
   background: radial-gradient(ellipse at 20% 50%, rgb(11 6 20 / .85), rgb(11 6 20 / .2) 60%, transparent);
@@ -106,7 +107,7 @@ body.in-battle .quit { top: auto; bottom: 14px; }
 
 .collection {
   display: flex; justify-content: center; align-items: center;
-  perspective: 1400px; --w: clamp(120px, 10.5vw, 200px);
+  perspective: 1400px; --w: clamp(84px, calc(52vw / (var(--n, 8) * .4 + .6)), 200px);
 }
 .collection .card-slot { margin: 0 calc(var(--w) * -.3); animation: deal 1s var(--ease-out) both; transform: translateY(var(--y, 0px)) rotate(var(--r, 0deg)); transition: transform .5s var(--ease-out); }
 .collection .card-slot:hover, .collection .card-slot:focus-within { transform: translateY(calc(var(--y, 0px) - 30px)) rotate(0deg) scale(1.08); z-index: 5; }
@@ -213,7 +214,7 @@ body.in-battle .quit { top: auto; bottom: 14px; }
 .card.is-generic-back .back-desc { display: none; }
 
 /* ----------------------------------------------------------------- HUD */
-#hud { position: fixed; inset: 0; z-index: 10; pointer-events: none; }
+#hud { position: fixed; inset: 0; z-index: 10; pointer-events: none; transition: opacity .4s; }
 #hud > * { pointer-events: auto; }
 .hud-top {
   position: absolute; top: 0; left: 0; right: 0;
@@ -489,6 +490,23 @@ body.in-battle .quit { top: auto; bottom: 14px; }
   display: flex; align-items: center; gap: 10px; padding: 12px 20px; border-radius: 999px;
   background: var(--panel); border: 1px solid var(--line-2); backdrop-filter: blur(10px); font-weight: 650; color: var(--mint);
 }
+
+/* replay do golpe final */
+.replay { position: fixed; inset: 0; z-index: 17; pointer-events: none; }
+.replay-bar {
+  position: absolute; left: 0; right: 0; height: 11vh; background: #000; pointer-events: auto;
+  display: flex; align-items: center; gap: 14px; padding: 0 28px;
+  animation: bar-in .5s var(--ease-out) both;
+}
+.replay-top { top: 0; --from: -100%; }
+.replay-bottom { bottom: 0; justify-content: flex-end; padding-right: 76px; --from: 100%; }
+@keyframes bar-in { from { transform: translateY(var(--from)); } }
+.rec { width: 14px; height: 14px; border-radius: 50%; background: #ff2a2a; box-shadow: 0 0 12px #ff2a2a; animation: blink 1s steps(2) infinite; }
+@keyframes blink { 50% { opacity: .2; } }
+.replay-label { font-weight: 800; letter-spacing: .2em; text-transform: uppercase; font-size: 15px; }
+.replay-title { color: var(--muted); font-weight: 600; font-size: 15px; }
+body.replaying #hud, body.replaying .quit { opacity: 0; pointer-events: none; transition: opacity .4s; }
+body.replaying #arena { filter: saturate(.8) contrast(1.12); }
 
 /* cut-in de anime */
 .cutin { position: fixed; inset: 0; z-index: 16; pointer-events: none; display: grid; align-items: center; overflow: hidden; visibility: hidden; }

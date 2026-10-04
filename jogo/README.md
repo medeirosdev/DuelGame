@@ -54,6 +54,13 @@ Amigo na mesma rede Wi-Fi não precisa do link público: use o endereço "Na sua
 | Entidade ATM · Ser Cósmico do SVCompras 6 | Cósmico | Fechamento de Mês: portal do ERP, janela de erro do EnumCódigoTipo, redemoinho de notas fiscais e um raio que rouba 3✦ |
 | Lord V · Rei das Sombras | Sombra | Coroa do Abismo: mãos de sombra prendem o inimigo, uma coroa gigante esmaga e ele recupera metade do dano |
 | Floquinho · Rei do Mundo | Realeza (sem fraqueza) | Rei do Mundo: o planeta de coroa cai no inimigo, com chuva de ossos dourados. Passiva: esquiva e regeneração |
+| Altieres · Mestre dos Galaxys | Raio | Atualização Forçada: um Galaxy Fold gigante se abre, instala a atualização à força e despeja uma chuva de celulares |
+| Lucas · Skatista das Rochas | Terra | Mega Rampa: uma rampa de pedra brota do chão, ele sobe de skate, dá um 900 no ar e cai em cima do inimigo |
+| Tuba · Inimigo do Floco | Caçador | Fim do Reinado: um tubarão gigante salta do chão e abocanha o inimigo. Único capaz de derrubar o Floquinho (3,5× de dano, nunca erra e cauteriza, sem cura por 3 turnos), mas fraco contra todos os outros |
+
+**Arenas:** cada partida sorteia uma: Arena Cósmica, Escritório do SVCompras, Cachoeira do Lucas, Trono do Floquinho ou Quarto Gamer do Lord V. No X1 online, os dois jogadores veem a mesma.
+
+**Replay:** quando o último lutador cai, o golpe final se repete em câmera lenta, com faixas de cinema. Dá pra pular.
 
 ## Itens
 
@@ -85,7 +92,8 @@ Os itens ficam em `js/items.js`. Para criar um novo, copie uma entrada e combine
 - `js/data.js`: cartas, elementos, poderes e regras.
 - `js/items.js`: os 30 itens e como os efeitos se somam.
 - `js/fighter.js`: o boneco 3D (corpo chibi, rosto da foto, cabelo, roupas, acessórios, animações).
-- `js/arena.js`: cenário, câmera, partículas e todos os poderes.
+- `js/arena.js`: câmera, partículas e todos os poderes.
+- `js/themes.js`: as arenas temáticas (céu, piso, luz e cenário).
 - `js/game.js`: turnos, dano, IA da CPU e interface.
 - `js/net.js`: conexão do X1 online e o sorteio com semente compartilhada.
 - `server.js`: servidor (arquivos, salas e túnel público).

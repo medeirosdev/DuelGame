@@ -37,7 +37,7 @@
         <button class="btn" data-start="pvp">2 jogadores (mesmo PC)</button>
       </div>
       <p class="elements-legend" aria-label="Vantagens de elemento">
-        <span>⚡ Raio</span> › <span>🌊 Água</span> › <span>🔥 Fogo</span> › <span>🌌 Cósmico</span> › <span>🪨 Terra</span> › <span>🌑 Sombra</span> › <span>⚡ Raio</span> · <span>👑 Realeza</span> não tem fraqueza
+        <span>⚡ Raio</span> › <span>🌊 Água</span> › <span>🔥 Fogo</span> › <span>🌌 Cósmico</span> › <span>🪨 Terra</span> › <span>🌑 Sombra</span> › <span>⚡ Raio</span> · <span>👑 Realeza</span> não tem fraqueza, só o <span>🦈 Tuba</span> a derruba
       </p>
     </div>
     <div class="collection" id="collection" aria-label="Coleção de cartas"></div>
@@ -142,6 +142,10 @@
   </section>
 
   <div class="banner" id="banner" aria-live="assertive"></div>
+  <div class="replay" id="replay" hidden>
+    <div class="replay-bar replay-top"><span class="rec" aria-hidden="true"></span><span class="replay-label">Replay</span><span class="replay-title" id="replay-title"></span></div>
+    <div class="replay-bar replay-bottom"><button class="btn" id="replay-skip" type="button">Pular replay ⏭</button></div>
+  </div>
   <div class="waiting" id="waiting" role="status" hidden><span class="spinner" aria-hidden="true"></span><span id="waiting-text"></span></div>
   <div class="cutin" id="cutin" aria-hidden="true">
     <div class="cutin-band">

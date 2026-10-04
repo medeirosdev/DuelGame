@@ -11,12 +11,13 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ELEMENTS, photoUrl } from './data.js';
 import { sfx } from './sfx.js';
 import { Fighter } from './fighter.js';
+import { THEMES, themeById } from './themes.js';
 import {
-  V, rand, pick, ease, tween, updateTweens, wait, hdr, loadImage, canvasTexture,
-  glowSprite, textSprite, labelSprite, makeCrown, dispose, reduceMotion,
+  V, rand, pick, ease, tween, updateTweens, wait, hdr, loadImage, canvasTexture, getTimeScale, setTimeScale,
+  glowSprite, textSprite, labelSprite, makeCrown, makePhone, galaxyScreen, dispose, reduceMotion,
 } from './util.js';
 
-export { wait };
+export { wait, setTimeScale, THEMES };
 
 /* Recorta o rosto da foto e esfuma as bordas para enrolar na cabeça. */
 async function faceTexture(char) {
@@ -209,22 +210,6 @@ export class Arena {
   /* ---- cenário */
   buildWorld() {
     const scene = this.scene;
-    scene.background = canvasTexture(1024, 512, (g, w, h) => {
-      g.fillStyle = '#0b0614'; g.fillRect(0, 0, w, h);
-      const blob = (x, y, rad, col) => {
-        const gr = g.createRadialGradient(x, y, 0, x, y, rad);
-        gr.addColorStop(0, col); gr.addColorStop(1, 'rgba(0,0,0,0)');
-        g.fillStyle = gr; g.fillRect(0, 0, w, h);
-      };
-      blob(w * .5, h * .25, w * .45, 'rgba(110,60,200,.45)');
-      blob(w * .15, h * .5, w * .3, 'rgba(40,160,150,.25)');
-      blob(w * .85, h * .45, w * .3, 'rgba(200,60,140,.25)');
-      for (let i = 0; i < 500; i++) {
-        g.fillStyle = `rgba(255,255,255,${Math.random() * .7})`;
-        g.fillRect(Math.random() * w, Math.random() * h * .85, Math.random() < .1 ? 2 : 1, 1);
-      }
-    });
-
     this.hemi = new THREE.HemisphereLight(0x9c8cff, 0x1a0f2a, 1.1);
     scene.add(this.hemi);
     const sun = this.sun = new THREE.DirectionalLight(0xffffff, 1.8);
@@ -251,42 +236,18 @@ export class Arena {
     platform.receiveShadow = true;
     scene.add(platform);
 
-    const topTex = canvasTexture(1024, 1024, (g, S) => {
-      const c = S / 2;
-      g.fillStyle = '#17102a'; g.fillRect(0, 0, S, S);
-      g.strokeStyle = 'rgba(177,140,255,.12)'; g.lineWidth = 2;
-      const hr = 34;
-      for (let y = 0; y < S + hr; y += hr * 1.5) {
-        for (let x = 0; x < S + hr; x += hr * Math.sqrt(3)) {
-          const ox = (Math.round(y / (hr * 1.5)) % 2) * hr * Math.sqrt(3) / 2;
-          g.beginPath();
-          for (let i = 0; i <= 6; i++) {
-            const a = Math.PI / 6 + i * Math.PI / 3;
-            const px = x + ox + Math.cos(a) * hr, py = y + Math.sin(a) * hr;
-            i ? g.lineTo(px, py) : g.moveTo(px, py);
-          }
-          g.stroke();
-        }
-      }
-      g.strokeStyle = 'rgba(116,240,196,.9)'; g.lineWidth = 5;
-      g.beginPath(); g.arc(c, c, S * .48, 0, Math.PI * 2); g.stroke();
-      g.strokeStyle = 'rgba(177,140,255,.6)'; g.lineWidth = 3;
-      g.beginPath(); g.arc(c, c, S * .44, 0, Math.PI * 2); g.stroke();
-      g.beginPath(); g.arc(c, c, S * .1, 0, Math.PI * 2); g.stroke();
-      g.beginPath(); g.moveTo(c, S * .06); g.lineTo(c, S * .94); g.stroke();
-    });
-    const top = new THREE.Mesh(
+    this.top = new THREE.Mesh(
       new THREE.CircleGeometry(7, 96),
-      new THREE.MeshStandardMaterial({ map: topTex, emissiveMap: topTex, emissive: 0xffffff, emissiveIntensity: .35, roughness: .7, metalness: .25 }),
+      new THREE.MeshStandardMaterial({ emissive: 0xffffff, emissiveIntensity: .35, roughness: .7, metalness: .25 }),
     );
-    top.rotation.x = -Math.PI / 2;
-    top.position.y = .001;
-    top.receiveShadow = true;
-    scene.add(top);
+    this.top.rotation.x = -Math.PI / 2;
+    this.top.position.y = .001;
+    this.top.receiveShadow = true;
+    scene.add(this.top);
 
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(7.02, .05, 8, 160), new THREE.MeshBasicMaterial({ color: hdr('#74f0c4', 1.4) }));
-    rim.rotation.x = Math.PI / 2;
-    scene.add(rim);
+    this.rim = new THREE.Mesh(new THREE.TorusGeometry(7.02, .05, 8, 160), new THREE.MeshBasicMaterial({ color: hdr('#74f0c4', 1.4) }));
+    this.rim.rotation.x = Math.PI / 2;
+    scene.add(this.rim);
 
     const rune = runeTexture();
     this.circles = this.homes.map((h, i) => {
@@ -300,33 +261,6 @@ export class Arena {
       return m;
     });
 
-    this.crystals = [];
-    for (let i = 0; i < 12; i++) {
-      const a = Math.PI * (.95 + (i / 11) * 1.1) + rand(-.08, .08);
-      const rad = rand(15, 21);
-      const col = i % 2 ? '#b18cff' : '#74f0c4';
-      const c = new THREE.Mesh(
-        new THREE.OctahedronGeometry(rand(.4, .8), 0),
-        new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 1.6, roughness: .2, flatShading: true }),
-      );
-      c.scale.y = rand(1.8, 2.8);
-      c.position.set(Math.cos(a) * rad, rand(0, 6), Math.sin(a) * rad);
-      c.userData = { base: c.position.y, phase: rand(0, 10), spin: rand(.2, .6) };
-      scene.add(c);
-      this.crystals.push(c);
-    }
-    for (let i = 0; i < 14; i++) {
-      const rock = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(rand(.3, .9), 0),
-        new THREE.MeshStandardMaterial({ color: 0x241a38, roughness: 1, flatShading: true }),
-      );
-      const a = rand(0, Math.PI * 2), rad = rand(5, 12);
-      rock.position.set(Math.cos(a) * rad, rand(-6, -1.5), Math.sin(a) * rad);
-      rock.userData = { base: rock.position.y, phase: rand(0, 10), spin: rand(.1, .4) };
-      scene.add(rock);
-      this.crystals.push(rock);
-    }
-
     const starGeo = new THREE.BufferGeometry();
     const sp = new Float32Array(1500 * 3);
     for (let i = 0; i < 1500; i++) {
@@ -334,7 +268,43 @@ export class Arena {
       sp.set([v.x, v.y, v.z], i * 3);
     }
     starGeo.setAttribute('position', new THREE.BufferAttribute(sp, 3));
-    scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: .25, fog: false, transparent: true, opacity: .8 })));
+    this.stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: .25, fog: false, transparent: true, opacity: .8 }));
+    scene.add(this.stars);
+
+    this.themeCache = new Map();
+    this.updaters = [];
+    this.setTheme(THEMES[0].id);
+  }
+
+  /* Troca a arena: céu, piso, luz e objetos do cenário (ver themes.js). */
+  setTheme(id) {
+    const theme = themeById(id);
+    if (this.theme === theme) return theme;
+    this.theme = theme;
+    if (!this.themeCache.has(theme.id)) {
+      const floor = canvasTexture(1024, 1024, (g, S) => theme.floor(g, S));
+      floor.userData.shared = true;
+      this.themeCache.set(theme.id, { sky: theme.sky(), floor });
+    }
+    const { sky, floor } = this.themeCache.get(theme.id);
+    this.scene.background = sky;
+    this.scene.fog.color.set(theme.fog);
+    this.hemi.color.set(theme.hemi[0]);
+    this.hemi.groundColor.set(theme.hemi[1]);
+    this.hemi.intensity = this.hemiBase = theme.hemi[2];
+    this.top.material.map = this.top.material.emissiveMap = floor;
+    this.top.material.emissiveIntensity = theme.floorGlow;
+    this.top.material.needsUpdate = true;
+    this.rim.material.color.copy(hdr(theme.rim, 1.4));
+    this.stars.visible = theme.stars;
+    this.dustColors = theme.dust;
+
+    if (this.props) dispose(this.props);
+    this.props = new THREE.Group();
+    this.updaters = [];
+    theme.build({ group: this.props, updaters: this.updaters, particles: this.particles });
+    this.scene.add(this.props);
+    return theme;
   }
 
   resize() {
@@ -382,7 +352,7 @@ export class Arena {
   }
 
   darken(on, ms = 400) {
-    const from = this.hemi.intensity, to = on ? .2 : 1.1;
+    const from = this.hemi.intensity, to = on ? .2 : this.hemiBase;
     const sFrom = this.sun.intensity, sTo = on ? .4 : 1.8;
     return tween(ms, k => {
       this.hemi.intensity = THREE.MathUtils.lerp(from, to, k);
@@ -410,28 +380,28 @@ export class Arena {
 
   /* ---- loop */
   frame() {
-    const dt = Math.min(this.clock.getDelta(), .05);
-    const t = this.clock.elapsedTime;
-    updateTweens(performance.now());
+    const realDt = Math.min(this.clock.getDelta(), .05);
+    updateTweens(realDt * 1000);
+    // o mundo anda no relógio do jogo (câmera lenta no replay); a câmera, no tempo real
+    const dt = realDt * getTimeScale();
+    this.simT = (this.simT || 0) + dt;
+    const t = this.simT;
 
-    for (const c of this.crystals) {
-      c.position.y = c.userData.base + Math.sin(t * .6 + c.userData.phase) * .35;
-      c.rotation.y += dt * c.userData.spin;
-    }
+    for (const update of this.updaters) update(t, dt);
     this.circles.forEach((c, i) => { c.rotation.z += dt * (i ? -.25 : .25); });
     for (const f of this.fighters) f?.update(t, dt);
 
     if (Math.random() < dt * 30) {
       this.particles.emit({
         pos: V(rand(-9, 9), rand(-1, 0), rand(-6, 4)), vel: V(rand(-.1, .1), rand(.3, .7), 0),
-        color: Math.random() < .5 ? '#b18cff' : '#74f0c4', intensity: 1.2, size: rand(.04, .09), life: rand(3, 6),
+        color: pick(this.dustColors), intensity: 1.2, size: rand(.04, .09), life: rand(3, 6),
       });
     }
     this.particles.update(dt);
 
     let target, look, speed = 1.6;
-    if (this.cinemaShot) {
-      ({ pos: target, look } = this.cinemaShot);
+    if (this.cinemaShot || this.replayShot) {
+      ({ pos: target, look } = this.cinemaShot || this.replayShot);
       speed = 3.2;
     } else if (this.mode === 'menu') {
       const a = t * .07;
@@ -442,12 +412,12 @@ export class Arena {
       target = V(Math.sin(t * .12) * .6, 3.9 + (d - 10.8) * .3, d);
       look = V(0, 1.5, 0);
     }
-    this.camPos.lerp(target, Math.min(1, dt * speed));
-    this.camLook.lerp(look, Math.min(1, dt * speed));
+    this.camPos.lerp(target, Math.min(1, realDt * speed));
+    this.camLook.lerp(look, Math.min(1, realDt * speed));
     this.camera.position.copy(this.camPos);
     if (this.shakeAmt > .001) {
       this.camera.position.add(V(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(this.shakeAmt * .35));
-      this.shakeAmt *= Math.pow(.02, dt);
+      this.shakeAmt *= Math.pow(.02, realDt);
     }
     this.camera.lookAt(this.camLook);
     this.composer.render();
@@ -532,6 +502,26 @@ export class Arena {
   }
 
   hurt(side, strength) { return this.fighters[side]?.hurt(strength); }
+
+  /* Coloca um lutador direto em campo, sem a animação de invocação (replay). */
+  async placeFighter(side, char) {
+    const face = await this.face(char);
+    this.fighters[side]?.remove();
+    const fighter = new Fighter(this, char, side, face);
+    this.fighters[side] = fighter;
+    return fighter;
+  }
+
+  /* Câmera do replay: de lado, perto de quem leva o golpe. */
+  replayView(casterSide, targetSide) {
+    if (casterSide == null) { this.replayShot = null; return; }
+    const a = this.homes[casterSide], b = this.homes[targetSide];
+    const mid = a.clone().lerp(b, .5);
+    this.replayShot = {
+      pos: V(mid.x + (b.x - mid.x) * .35, 2.4, 7.2),
+      look: V(mid.x + (b.x - mid.x) * .55, 1.7, 0),
+    };
+  }
 
   async kill(side) {
     const f = this.fighters[side];
@@ -1439,6 +1429,373 @@ export class Arena {
     this.tint(null, 0, 700);
   }
 
+  makeBoulder(size = 1) {
+    const geo = new THREE.IcosahedronGeometry(.55 * size, 1);
+    const p = geo.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const v = V(p.getX(i), p.getY(i), p.getZ(i)).multiplyScalar(rand(.8, 1.15));
+      p.setXYZ(i, v.x, v.y, v.z);
+    }
+    geo.computeVertexNormals();
+    const rock = new THREE.Mesh(geo, ROCK);
+    rock.castShadow = true;
+    return rock;
+  }
+
+  async playBoulder(caster, target) {
+    const rock = this.makeBoulder(1.5);
+    const from = caster.hand(0).lerp(caster.hand(1), .5).add(V(0, .6, 0));
+    const to = target.chest();
+    rock.position.copy(from);
+    rock.scale.setScalar(.1);
+    this.scene.add(rock);
+    sfx('rumble');
+    this.dust(caster.feet(), 30);
+    await tween(350, k => rock.scale.setScalar(.1 + k * .9), ease.outBack);
+    sfx('whoosh');
+    await tween(620, (k, t) => {
+      rock.position.lerpVectors(from, to, k);
+      rock.position.y += Math.sin(t * Math.PI) * 2.4;
+      rock.rotation.x += .2; rock.rotation.z += .12;
+      if (Math.random() < .6) this.particles.emit({ pos: rock.position.clone(), vel: V(rand(-.4, .4), rand(-.2, .6), rand(-.4, .4)), color: '#9b8a70', intensity: .8, size: rand(.2, .45), life: .6, grow: 1 });
+    }, ease.inQuad);
+    rock.geometry.dispose();
+    rock.removeFromParent();
+    sfx('slam');
+    this.debris(to, 14, { speed: 8, size: .28 });
+    this.dust(target.feet(), 60, 1.4);
+    this.shockwave(target.feet(), '#d9a35b', 5);
+    this.flash('#ffd9a0', .25);
+    this.shake(1);
+  }
+
+  async playMegaRamp(caster, target, onHit) {
+    const dir = Math.sign(target.home.x - caster.home.x) || 1;
+    const start = caster.home.clone();
+    const rampStart = start.x + dir * 1.2;
+    const rampEnd = rampStart + dir * 2.2;
+    const lipY = 1.9;
+    const profile = x => lipY * Math.pow(Math.min(1, Math.max(0, (x - rampStart) * dir / 2.2)), 2);
+
+    // a rampa de pedra (perfil curvo extrudado)
+    const shape = new THREE.Shape();
+    shape.moveTo(0, 0);
+    for (let i = 0; i <= 12; i++) shape.lineTo(2.2 * i / 12, lipY * Math.pow(i / 12, 2));
+    shape.lineTo(2.2, 0);
+    shape.lineTo(0, 0);
+    const rampGeo = new THREE.ExtrudeGeometry(shape, { depth: 2.2, bevelEnabled: false });
+    rampGeo.translate(0, 0, -1.1);
+    const ramp = new THREE.Mesh(rampGeo, ROCK);
+    ramp.castShadow = ramp.receiveShadow = true;
+    ramp.scale.x = dir;
+    ramp.position.set(rampStart, -2.2, start.z);
+    this.scene.add(ramp);
+    sfx('rumble');
+    this.dust(V(rampStart + dir * 1.1, 0, start.z), 50, 1.3);
+    this.cinema(V((start.x + target.home.x) / 2, 3.6, 12.5), V((start.x + target.home.x) / 2, 2, 0));
+    await tween(400, k => { ramp.position.y = -2.2 + k * 2.2; }, ease.outBack);
+    this.shake(.5);
+
+    const root = caster.root;
+    const facing = dir * Math.PI / 2;
+    const y0 = root.position.y;
+    caster.posing = true;
+    caster.arms.forEach(a => { a.pivot.rotation.set(0, 0, a.s * .9); });
+    // 1. remando até a rampa
+    sfx('whoosh');
+    await tween(450, k => {
+      root.position.x = THREE.MathUtils.lerp(start.x, rampStart, k);
+      root.position.y = THREE.MathUtils.lerp(y0, start.y, k);
+      root.rotation.y = THREE.MathUtils.lerp(caster.facing, facing, Math.min(1, k * 2));
+      if (Math.random() < .5) this.particles.emit({ pos: root.position.clone().add(V(0, .1, 0)), vel: V(-dir * 2, .3, 0), color: '#ffb347', intensity: 1.6, size: .1, life: .3 });
+    }, ease.inQuad);
+    // 2. subindo a rampa
+    await tween(320, k => {
+      root.position.x = THREE.MathUtils.lerp(rampStart, rampEnd, k);
+      root.position.y = profile(root.position.x);
+      caster.body.rotation.z = -dir * k * .9;
+    }, ease.linear);
+    // 3. o 900 no ar até cair em cima do inimigo
+    const landX = target.home.x - dir * .2;
+    const skate = caster.skate;
+    sfx('charge');
+    await tween(1100, (k, t) => {
+      root.position.x = THREE.MathUtils.lerp(rampEnd, landX, k);
+      root.position.y = THREE.MathUtils.lerp(lipY, 1.2, k) + Math.sin(t * Math.PI) * 4.2;
+      caster.body.rotation.z = -dir * .9 * (1 - t);
+      root.rotation.y = facing + t * Math.PI * 5; // 900 graus
+      if (skate) skate.rotation.z = t * Math.PI * 4; // kickflip
+      this.particles.emit({ pos: root.position.clone().add(V(0, .4, 0)), vel: V(0, -1, 0), color: caster.char.colors.secondary, intensity: 2.4, size: rand(.12, .25), life: .5 });
+    }, ease.inOut);
+    sfx('slam');
+    onHit(0);
+    this.explode(target.chest(), { scale: 1.6, colors: ['#d9a35b', '#ffb347', '#fff1d6', '#6e5238'] });
+    this.debris(target.feet().setY(.4), 18, { speed: 9, size: .3 });
+    this.dust(target.feet(), 90, 1.8);
+    this.shockwave(target.feet(), '#d9a35b', 8, 900);
+    this.cinema(null);
+    await wait(250);
+    // 4. volta para casa
+    const back = root.position.clone();
+    await tween(700, (k, t) => {
+      root.position.x = THREE.MathUtils.lerp(back.x, start.x, k);
+      root.position.y = THREE.MathUtils.lerp(back.y, start.y, k) + Math.sin(t * Math.PI) * 2;
+      root.rotation.y = THREE.MathUtils.lerp(facing, caster.facing, k);
+      if (skate) skate.rotation.z = 0;
+    }, ease.inOut);
+    root.position.copy(start);
+    caster.castRise = 0;
+    caster.body.rotation.z = 0;
+    await tween(350, k => { ramp.position.y = -k * 2.4; }, ease.inQuad);
+    ramp.removeFromParent();
+    rampGeo.dispose();
+  }
+
+  makeJaw(radius, top) {
+    const jaw = new THREE.Group();
+    const gum = new THREE.MeshStandardMaterial({ color: '#c81e3a', emissive: '#ff5a1a', emissiveIntensity: .6, roughness: .5 });
+    const tooth = new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#fff3c4', emissiveIntensity: .4, roughness: .3 });
+    const arc = new THREE.Mesh(new THREE.TorusGeometry(radius, radius * .14, 10, 40, Math.PI), gum);
+    jaw.add(arc);
+    for (let i = 1; i < 10; i++) {
+      const a = (i / 10) * Math.PI;
+      const t = new THREE.Mesh(new THREE.ConeGeometry(radius * .1, radius * .38, 6), tooth);
+      t.position.set(Math.cos(a) * radius * .9, Math.sin(a) * radius * .9, 0);
+      t.rotation.z = a + Math.PI / 2; // dentes apontando para dentro
+      jaw.add(t);
+    }
+    if (!top) jaw.rotation.z = Math.PI;
+    return jaw;
+  }
+
+  async playSharkBite(caster, target, onHit) {
+    const c = target.chest();
+    const group = new THREE.Group();
+    group.position.copy(c).add(V(0, 0, .4));
+    const upper = this.makeJaw(1.4, true);
+    const lower = this.makeJaw(1.4, false);
+    group.add(upper, lower);
+    group.scale.setScalar(.01);
+    this.scene.add(group);
+    sfx('whoosh');
+    await tween(300, k => {
+      group.scale.setScalar(Math.max(.01, k));
+      upper.position.y = .9 * k; lower.position.y = -.9 * k;
+    }, ease.outBack);
+    await wait(150);
+    await tween(130, k => { upper.position.y = .9 * (1 - k); lower.position.y = -.9 * (1 - k); }, ease.inCubic);
+    sfx('punch'); sfx('fire');
+    onHit(0);
+    // a mordida cauteriza: labareda branca e laranja
+    this.particles.burst(c, 150, { speed: 7, colors: ['#ffffff', '#ffb03a', '#ff5a1a'], size: .2, life: .7, drag: 2.5, up: 1, intensity: 3 });
+    this.flash('#ff9d2a', .35);
+    this.shake(.8);
+    await tween(400, (k, t) => group.scale.setScalar(Math.max(.01, 1 - t)), ease.inQuad);
+    dispose(group);
+  }
+
+  makeShark() {
+    const g = new THREE.Group();
+    const blue = new THREE.MeshStandardMaterial({ color: '#2f8fe0', roughness: .6 });
+    const white = new THREE.MeshStandardMaterial({ color: '#f4f7fb', roughness: .7 });
+    const black = new THREE.MeshStandardMaterial({ color: '#0a0a0f', roughness: .2 });
+    const add = (geo, m, x, y, z) => { const mesh = new THREE.Mesh(geo, m); mesh.position.set(x, y, z); mesh.castShadow = true; g.add(mesh); return mesh; };
+    add(new THREE.SphereGeometry(1, 32, 24), blue, 0, 0, 0).scale.set(1, 1, 2.6);
+    add(new THREE.SphereGeometry(.92, 32, 24), white, 0, -.18, .1).scale.set(.95, .8, 2.4);
+    add(new THREE.ConeGeometry(.5, 1.2, 12), blue, 0, 1.1, -.2).scale.z = .35;
+    for (const s of [-1, 1]) {
+      const fin = add(new THREE.ConeGeometry(.4, 1.1, 12), blue, s * 1, -.3, .5);
+      fin.rotation.set(-.6, 0, s * 1.9);
+      fin.scale.z = .35;
+      add(new THREE.SphereGeometry(.13, 12, 10), black, s * .62, .3, 2.05);
+      const tail = add(new THREE.ConeGeometry(.45, 1.4, 12), blue, 0, s * .55, -2.9);
+      tail.rotation.x = s * -2.3;
+      tail.scale.x = .35;
+    }
+    const mouth = this.makeJaw(.62, true);
+    mouth.position.set(0, -.25, 2.45);
+    g.add(mouth);
+    const jaw = this.makeJaw(.62, false);
+    jaw.position.set(0, -.3, 2.45);
+    g.add(jaw);
+    g.userData.jaw = jaw;
+    return g;
+  }
+
+  async playSharkAttack(caster, target, onHit) {
+    const c = target.feet();
+    // portal de água no chão embaixo do alvo
+    const pool = new THREE.Mesh(new THREE.CircleGeometry(2.4, 48), new THREE.MeshBasicMaterial({ color: hdr('#1e7fd6', 1.2), transparent: true, opacity: .85, depthWrite: false }));
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.copy(c).setY(.04);
+    pool.scale.setScalar(.01);
+    this.scene.add(pool);
+    this.tint('#003a6a', .25, 400);
+    this.cinema(V(c.x * .4, 4, 13), c.clone().add(V(0, 3, 0)));
+    sfx('water');
+    await tween(500, k => {
+      pool.scale.setScalar(Math.max(.01, k));
+      for (let n = 0; n < 6; n++) this.particles.emit({ pos: c.clone().add(V(rand(-2, 2), .1, rand(-2, 2))), vel: V(0, rand(1, 3), 0), color: '#bdf2ff', intensity: 1.6, size: rand(.12, .3), life: .5 });
+    }, ease.outBack);
+
+    // o tubarão gigante sobe de boca aberta, abocanha e mergulha de volta
+    const shark = this.makeShark();
+    shark.scale.setScalar(1.3);
+    shark.position.copy(c).setY(-6);
+    shark.rotation.x = -Math.PI / 2;
+    this.scene.add(shark);
+    sfx('wave');
+    let bitten = false;
+    await tween(1000, (k, t) => {
+      shark.position.y = -6 + Math.sin(t * Math.PI) * 11;
+      shark.position.z = c.z + t * 1.5;
+      shark.rotation.x = -Math.PI / 2 + t * Math.PI * 1.1;
+      shark.userData.jaw.rotation.x = t < .4 ? -.6 : 0;
+      if (!bitten && t > .38) {
+        bitten = true;
+        sfx('slam'); sfx('fire');
+        onHit(0);
+        this.particles.burst(target.chest(), 260, { speed: 10, colors: ['#ffffff', '#7fdcff', '#3ec8ff', '#ffb03a'], size: .25, life: 1.2, gravity: 9, drag: .6, up: 4, intensity: 2.2 });
+        this.flash('#bdf2ff', .45);
+        this.shake(1.4);
+      }
+      if (shark.position.y > -1 && Math.random() < .8) this.particles.emit({ pos: shark.position.clone(), vel: V(rand(-2, 2), rand(1, 4), rand(-2, 2)), color: '#bdf2ff', intensity: 1.6, size: rand(.2, .45), life: .7, gravity: 6 });
+    }, ease.inOut);
+    if (!bitten) onHit(0);
+    this.particles.burst(c.clone().setY(.3), 140, { speed: 7, colors: ['#ffffff', '#7fdcff'], size: .25, life: 1, gravity: 9, up: 3, intensity: 1.8 });
+    this.cinema(null);
+    await tween(400, k => pool.scale.setScalar(Math.max(.01, 1 - k)), ease.inQuad);
+    dispose(shark);
+    dispose(pool);
+    this.tint(null, 0, 600);
+  }
+
+  async playPhoneBomb(caster, target) {
+    const phone = makePhone({ w: .34, h: .7, screen: galaxyScreen });
+    const glow = glowSprite('#ff6a1a', .1, 2.5);
+    phone.add(glow);
+    const from = caster.hand(0).lerp(caster.hand(1), .5).add(V(0, .3, 0));
+    const to = target.chest();
+    phone.position.copy(from);
+    this.scene.add(phone);
+    sfx('whoosh');
+    const body = phone.children[0].material;
+    await tween(750, (k, t) => {
+      phone.position.lerpVectors(from, to, k);
+      phone.position.y += Math.sin(t * Math.PI) * 2.2;
+      phone.rotation.x += .25; phone.rotation.z += .12;
+      // esquentando: brilho laranja e fumaça
+      body.emissive.setRGB(t * 2.5, t * .6, 0);
+      glow.scale.setScalar(.1 + t * 2.2);
+      if (Math.random() < .8) this.particles.emit({ pos: phone.position.clone(), vel: V(rand(-.3, .3), rand(.5, 1.2), rand(-.3, .3)), color: t > .5 ? '#ff6a1a' : '#8d8d99', intensity: t > .5 ? 2.4 : .7, size: rand(.2, .4), life: .6, grow: 1 });
+    }, ease.inQuad);
+    dispose(phone);
+    this.explode(to, { scale: 1.3 });
+    this.particles.burst(to, 60, { speed: 8, colors: ['#4d8dff', '#ffffff'], size: .08, life: .6, gravity: 8, intensity: 3 });
+  }
+
+  async playGalaxyFold(caster, target, onHit, hits) {
+    const c = target.feet();
+    const blue = caster.char.colors.secondary;
+    // tela da atualização (desenhada de novo a cada quadro com o progresso)
+    const canvas = document.createElement('canvas');
+    canvas.width = 1024; canvas.height = 900;
+    const g = canvas.getContext('2d');
+    const draw = (pct, text) => {
+      const grad = g.createLinearGradient(0, 0, 1024, 900);
+      grad.addColorStop(0, '#04103d'); grad.addColorStop(1, '#1d4fd8');
+      g.fillStyle = grad; g.fillRect(0, 0, 1024, 900);
+      g.fillStyle = '#fff'; g.textAlign = 'center';
+      g.font = 'bold 110px sans-serif'; g.fillText('SAMSUNG', 512, 300);
+      g.font = '44px sans-serif'; g.fillText(text, 512, 470);
+      g.fillStyle = 'rgba(255,255,255,.25)'; g.fillRect(162, 560, 700, 30);
+      g.fillStyle = '#7fd1ff'; g.fillRect(162, 560, 700 * pct, 30);
+      g.fillStyle = '#fff'; g.font = 'bold 56px sans-serif'; g.fillText(`${Math.round(pct * 100)}%`, 512, 690);
+      g.font = '32px sans-serif'; g.fillStyle = 'rgba(255,255,255,.7)'; g.fillText('Não desligue o aparelho', 512, 790);
+    };
+    draw(0, 'Instalando atualização…');
+    const halves = [0, .5].map(offset => {
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.repeat.set(.5, 1);
+      tex.offset.x = offset;
+      return tex;
+    });
+
+    // Galaxy Fold gigante: dois painéis com dobradiça no meio
+    const W = 2.4, H = 4.2;
+    const frame = new THREE.MeshStandardMaterial({ color: '#16181f', metalness: .8, roughness: .25 });
+    const fold = new THREE.Group();
+    fold.position.copy(c).add(V(0, 2.8, -1.8));
+    const panels = halves.map((tex, i) => {
+      const pivot = new THREE.Group();
+      const side = i === 0 ? -1 : 1;
+      const back = new THREE.Mesh(new THREE.BoxGeometry(W, H, .12), frame);
+      back.position.x = side * W / 2;
+      const screen = new THREE.Mesh(new THREE.PlaneGeometry(W * .94, H * .95), new THREE.MeshBasicMaterial({ map: tex, color: hdr('#ffffff', 1.1) }));
+      screen.position.set(side * W / 2, 0, .065);
+      pivot.add(back, screen);
+      fold.add(pivot);
+      return pivot;
+    });
+    panels[0].rotation.y = Math.PI * .98; // começa fechado
+    fold.scale.setScalar(.01);
+    this.scene.add(fold);
+    this.darken(true, 400);
+    this.tint('#001a4d', .3, 500);
+    this.cinema(V(c.x * .3, 4, 13.5), c.clone().add(V(0, 2.4, 0)));
+    sfx('charge');
+    await tween(500, k => fold.scale.setScalar(Math.max(.01, k)), ease.outBack);
+    sfx('whoosh');
+    await tween(600, k => { panels[0].rotation.y = Math.PI * .98 * (1 - k); }, ease.outCubic);
+    this.shake(.4);
+
+    // barra de progresso enchendo
+    let lastPct = -1;
+    await tween(1300, (k, t) => {
+      const pct = Math.floor(t * 100) / 100;
+      if (pct !== lastPct) {
+        lastPct = pct;
+        draw(t, t < 1 ? 'Instalando atualização…' : 'Reiniciando…');
+        halves.forEach(tex => { tex.needsUpdate = true; });
+        if (Math.floor(t * 100) % 20 === 0) sfx('click');
+      }
+    }, ease.inOut);
+    draw(1, 'Reiniciando…');
+    halves.forEach(tex => { tex.needsUpdate = true; });
+    sfx('error');
+    this.flash('#7fd1ff', .5);
+
+    // chuva de celulares em cima do alvo
+    const falls = [];
+    for (let i = 0; i < hits; i++) {
+      const phone = makePhone({ w: .5, h: 1, screen: galaxyScreen, color: i % 2 ? '#c9ccd6' : '#16181f', glow: 1.6 });
+      const end = target.chest().add(V(rand(-.3, .3), rand(-.2, .2), .3));
+      const start = end.clone().add(V(rand(-1.5, 1.5), 9, rand(-1, .5)));
+      phone.position.copy(start);
+      this.scene.add(phone);
+      falls.push(tween(420, k => {
+        phone.position.lerpVectors(start, end, k);
+        phone.rotation.x += .3; phone.rotation.y += .2;
+      }, ease.inQuad).then(() => {
+        dispose(phone);
+        sfx('punch');
+        onHit(i);
+        this.particles.burst(end, 70, { speed: 7, colors: [blue, '#ffffff', '#7fd1ff'], size: .1, life: .6, drag: 2, intensity: 3 });
+        this.shockwave(target.feet(), blue, 3.5);
+        this.shake(.5);
+      }));
+      await wait(260);
+    }
+    await Promise.all(falls);
+    this.cinema(null);
+    await tween(450, k => { panels[0].rotation.y = Math.PI * .98 * k; fold.scale.setScalar(Math.max(.01, 1 - k)); }, ease.inQuad);
+    dispose(fold);
+    frame.dispose();
+    this.tint(null, 0, 600);
+    await this.darken(false, 500);
+  }
+
   async playErpPortal(caster, target, onHit) {
     const accent = caster.char.colors.accent;
     const violet = caster.char.colors.secondary;
@@ -1690,6 +2047,32 @@ export class Arena {
         break;
       case 'kingOfWorld':
         await this.playKingOfWorld(caster, target, onHit);
+        break;
+      case 'boulder':
+        await caster.castStart('#d9a35b', { rise: .15 });
+        caster.castEnd();
+        await this.playBoulder(caster, target);
+        onHit(0);
+        break;
+      case 'megaRamp':
+        await this.playMegaRamp(caster, target, onHit);
+        break;
+      case 'sharkBite':
+        await caster.castStart('#ff5a1a', { rise: .2 });
+        caster.castEnd();
+        await this.playSharkBite(caster, target, onHit);
+        break;
+      case 'sharkAttack':
+        await this.playSharkAttack(caster, target, onHit);
+        break;
+      case 'phoneBomb':
+        await caster.castStart('#ff6a1a');
+        caster.castEnd();
+        await this.playPhoneBomb(caster, target);
+        onHit(0);
+        break;
+      case 'galaxyFold':
+        await this.playGalaxyFold(caster, target, onHit, hits);
         break;
       case 'erpPortal':
         await this.playErpPortal(caster, target, onHit);

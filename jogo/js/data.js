@@ -26,6 +26,7 @@ export const ELEMENTS = {
   terra: { name: 'Terra',   icon: '🪨', color: '#d9a35b' },
   sombra: { name: 'Sombra',  icon: '🌑', color: '#8a4dff' },
   rei:   { name: 'Realeza', icon: '👑', color: '#ffd24a' }, // fora da roda: não vence ninguém e ninguém vence
+  cacador: { name: 'Caçador', icon: '🦈', color: '#3ec8ff' }, // fora da roda: só serve para caçar a Realeza
 };
 
 // Cada elemento vence o próximo da roda: Raio > Água > Fogo > Cósmico > Terra > Sombra > Raio.
@@ -260,6 +261,94 @@ CHARACTERS.push(
     ],
   },
 );
+
+CHARACTERS.push({
+  id: 'altieres',
+  name: 'Altieres',
+  title: 'Mestre dos Galaxys',
+  photo: 'Altieres.png',
+  face: { cx: .39, cy: .17, size: .36 },
+  cardPos: '50% 12%',
+  element: 'raio',
+  colors: { primary: '#1428a0', secondary: '#4d8dff', accent: '#ff3b3b' },
+  look: {
+    build: 1.2, skin: '#e8b996', hair: '#15110f', hairStyle: 'swept', beard: null,
+    top: { type: 'shortShirt', color: '#1d2a4d' }, pants: '#5b5a50', shoes: '#1a1a1a',
+    extras: ['phone', 'phones'],
+  },
+  hp: 110, atk: 15, def: 7,
+  abilities: [
+    { id: 'celularada', name: 'Celularada', cost: 0, kind: 'attack', power: 11, vfx: 'punch',
+      desc: 'Bate com o celular de capinha. Recupera +1 de energia.' },
+    { id: 'note7', name: 'Galaxy Note 7', cost: 3, kind: 'attack', power: 17, vfx: 'phoneBomb',
+      effect: { type: 'burn', chance: 1, turns: 3, dmg: 6 },
+      desc: 'Arremessa um Note 7 que esquenta no ar e explode. Queima por 3 turnos.' },
+    { id: 'carregamento', name: 'Carregamento Rápido 45W', cost: 4, kind: 'heal', power: 32, vfx: 'heal', glyphs: ['🔋', '⚡', '45W'],
+      desc: 'Pluga no carregador turbo e recupera 32 de vida.' },
+    { id: 'fold', name: 'Atualização Forçada', cost: 7, kind: 'attack', power: 12, hits: 4, vfx: 'galaxyFold', ult: true,
+      effect: { type: 'stun', chance: .4 },
+      desc: 'Um Galaxy Fold gigante se abre, instala a atualização à força e despeja uma chuva de celulares. 40% de chance de travar o inimigo.' },
+  ],
+});
+
+CHARACTERS.push({
+  id: 'lucas',
+  name: 'Lucas',
+  title: 'Skatista das Rochas',
+  photo: 'Lucas.png',
+  face: { cx: .465, cy: .47, size: .74 },
+  cardPos: '50% 45%',
+  element: 'terra',
+  colors: { primary: '#6e5238', secondary: '#ffb347', accent: '#7dd3ff' },
+  look: {
+    build: 1.1, skin: '#c98d6a', hair: '#17110e', hairStyle: 'short', beard: null,
+    top: { type: 'shirtless', color: '#c98d6a' }, pants: '#2f5d8a', shoes: '#f2f2f2',
+    extras: ['skate'],
+  },
+  hp: 115, atk: 15, def: 9,
+  abilities: [
+    { id: 'ollie', name: 'Ollie na Cara', cost: 0, kind: 'attack', power: 11, vfx: 'punch',
+      desc: 'Chega de skate e acerta um ollie no inimigo. Recupera +1 de energia.' },
+    { id: 'pedrada', name: 'Pedrada da Cachoeira', cost: 3, kind: 'attack', power: 18, vfx: 'boulder',
+      effect: { type: 'stun', chance: .3 },
+      desc: 'Arremessa uma pedra do tamanho de um carro. 30% de chance de atordoar.' },
+    { id: 'granito', name: 'Pele de Granito', cost: 3, kind: 'shield', power: 0, vfx: 'shield',
+      desc: 'Vira rocha por um instante e reduz em 60% o próximo ataque.' },
+    { id: 'rampa', name: 'Mega Rampa', cost: 7, kind: 'attack', power: 46, vfx: 'megaRamp', ult: true,
+      desc: 'Uma rampa de pedra brota do chão, ele sobe de skate, dá um 900 no ar e cai em cima do inimigo.' },
+  ],
+});
+
+CHARACTERS.push({
+  id: 'tuba',
+  name: 'Tuba',
+  title: 'Inimigo do Floco',
+  photo: 'Tuba.png',
+  face: { cx: .5, cy: .51, size: .74 },
+  cardPos: '50% 52%',
+  element: 'cacador',
+  colors: { primary: '#2f9be8', secondary: '#3ec8ff', accent: '#ff3b3b' },
+  look: { shark: true, skin: '#3aa6f0', extras: [] },
+  hp: 85, atk: 12, def: 5,
+  // único capaz de cauterizar o Floquinho; fraco contra o resto
+  hunts: { element: 'rei', mult: 3.5, resist: .3, cauterize: 3 },
+  fragile: { dealt: .75, taken: 1.3 },
+  passive: {
+    name: 'Inimigo do Floco',
+    desc: 'Passiva: contra a Realeza causa 3,5× de dano, nunca erra, quase não sente os golpes dela e a cauteriza (sem cura por 3 turnos). Contra o resto, causa menos dano e leva mais.',
+    mods: {},
+  },
+  abilities: [
+    { id: 'mordidinha', name: 'Mordidinha', cost: 0, kind: 'attack', power: 10, vfx: 'punch',
+      desc: 'Morde com os dentinhos de pelúcia. Recupera +1 de energia.' },
+    { id: 'cauterizar', name: 'Cauterizar o Floco', cost: 3, kind: 'attack', power: 15, vfx: 'sharkBite',
+      desc: 'Mandíbulas de fogo se fecham no inimigo. No Floquinho, cauteriza a ferida.' },
+    { id: 'mao', name: 'Esconder na Mão', cost: 3, kind: 'shield', power: 0, vfx: 'shield',
+      desc: 'Se esconde na mão do dono e reduz em 60% o próximo ataque.' },
+    { id: 'fim', name: 'Fim do Reinado', cost: 7, kind: 'attack', power: 30, vfx: 'sharkAttack', ult: true,
+      desc: 'Um tubarão gigante salta do chão e abocanha o inimigo. O golpe feito para derrubar reis.' },
+  ],
+});
 
 export const RULES = {
   maxEnergy: 10,
