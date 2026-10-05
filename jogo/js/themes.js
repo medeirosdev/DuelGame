@@ -5,18 +5,54 @@
    ========================================================================== */
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { V, rand, hdr, canvasTexture, glowSprite, makeCrown } from './util.js';
 
 const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: .8, ...o });
 
-/* Monta um objeto e adiciona ao grupo do tema. */
-function piece(group, geo, mat, x, y, z, { shadow = true } = {}) {
+/* Monta um objeto e adiciona ao grupo do tema. Objetos de cenário não
+   projetam sombra (economiza uma passada inteira); os que se mexem precisam
+   de { dynamic: true } para não serem fundidos em mergeStatic. */
+function piece(group, geo, mat, x, y, z, { dynamic = false } = {}) {
   const m = new THREE.Mesh(geo, mat);
   m.position.set(x, y, z);
-  m.castShadow = shadow;
+  m.castShadow = false;
   m.receiveShadow = true;
+  m.userData.dynamic = dynamic;
   group.add(m);
   return m;
+}
+
+/* Junta os objetos parados que usam materiais iguais num só (uma chamada de
+   desenho em vez de dezenas). */
+const rgb = c => (c ? `${c.r.toFixed(3)},${c.g.toFixed(3)},${c.b.toFixed(3)}` : '');
+const matKey = mm => [mm.type, rgb(mm.color), rgb(mm.emissive), mm.emissiveIntensity, mm.roughness, mm.metalness,
+  mm.flatShading, mm.map?.uuid, mm.transparent, mm.opacity, mm.side].join('|');
+export function mergeStatic(group) {
+  const buckets = new Map();
+  for (const o of [...group.children]) {
+    if (!o.isMesh || o.userData.dynamic || Array.isArray(o.material)) continue;
+    const g = o.geometry;
+    const key = `${matKey(o.material)}|${g.index ? 'i' : 'n'}|${Object.keys(g.attributes).sort().join(',')}`;
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(o);
+  }
+  for (const list of buckets.values()) {
+    if (list.length < 2) continue;
+    const geos = list.map(o => { o.updateMatrix(); return o.geometry.clone().applyMatrix4(o.matrix); });
+    const merged = mergeGeometries(geos, false);
+    geos.forEach(g => g.dispose());
+    if (!merged) continue;
+    const mesh = new THREE.Mesh(merged, list[0].material);
+    mesh.receiveShadow = true;
+    mesh.renderOrder = list[0].renderOrder;
+    group.add(mesh);
+    for (const o of list) {
+      o.removeFromParent();
+      o.geometry.dispose();
+      if (o.material !== list[0].material) o.material.dispose();
+    }
+  }
 }
 
 /* Céu: fundo base + manchas de cor + estrelas opcionais. */
@@ -59,6 +95,7 @@ function screenTexture(draw, w = 512, h = 300) {
 const cosmic = {
   id: 'cosmo',
   name: 'Arena Cósmica',
+  tagline: 'Cristais flutuando no meio do espaço',
   sky: () => sky('#0b0614', [[.5, .25, .45, 'rgba(110,60,200,.45)'], [.15, .5, .3, 'rgba(40,160,150,.25)'], [.85, .45, .3, 'rgba(200,60,140,.25)']], 500),
   fog: '#0b0614',
   hemi: ['#9c8cff', '#1a0f2a', 1.1],
@@ -90,7 +127,7 @@ const cosmic = {
       const rad = rand(15, 21);
       const col = i % 2 ? '#b18cff' : '#74f0c4';
       const c = piece(group, new THREE.OctahedronGeometry(rand(.4, .8), 0), std(col, { emissive: col, emissiveIntensity: 1.6, roughness: .2, flatShading: true }),
-        Math.cos(a) * rad, rand(0, 6), Math.sin(a) * rad, { shadow: false });
+        Math.cos(a) * rad, rand(0, 6), Math.sin(a) * rad, { dynamic: true });
       c.scale.y = rand(1.8, 2.8);
       const base = c.position.y, phase = rand(0, 10), spin = rand(.2, .6);
       updaters.push((t, dt) => { c.position.y = base + Math.sin(t * .6 + phase) * .35; c.rotation.y += dt * spin; });
@@ -98,7 +135,7 @@ const cosmic = {
     for (let i = 0; i < 14; i++) {
       const a = rand(0, Math.PI * 2), rad = rand(5, 12);
       const rock = piece(group, new THREE.DodecahedronGeometry(rand(.3, .9), 0), std('#241a38', { roughness: 1, flatShading: true }),
-        Math.cos(a) * rad, rand(-6, -1.5), Math.sin(a) * rad, { shadow: false });
+        Math.cos(a) * rad, rand(-6, -1.5), Math.sin(a) * rad, { dynamic: true });
       const base = rock.position.y, phase = rand(0, 10), spin = rand(.1, .4);
       updaters.push((t, dt) => { rock.position.y = base + Math.sin(t * .6 + phase) * .35; rock.rotation.y += dt * spin; });
     }
@@ -109,6 +146,7 @@ const cosmic = {
 const office = {
   id: 'escritorio',
   name: 'Escritório do SVCompras',
+  tagline: 'Mesas, monitores e o ERP ligado',
   sky: () => sky('#141821', [[.5, .3, .5, 'rgba(255,122,82,.18)'], [.15, .6, .3, 'rgba(90,162,255,.15)']], 0),
   fog: '#141821',
   hemi: ['#dfe8ff', '#20242e', 1.25],
@@ -147,7 +185,7 @@ const office = {
         piece(group, new THREE.BoxGeometry(2.6, .1, 1.3), wood, x, 1.4, z);
         for (const lx of [-1.2, 1.2]) for (const lz of [-.55, .55]) piece(group, new THREE.BoxGeometry(.08, 1.4, .08), black, x + lx, .7, z + lz);
         piece(group, new THREE.BoxGeometry(1.2, .75, .06), black, x, 2.1, z - .3);
-        piece(group, new THREE.PlaneGeometry(1.1, .66), new THREE.MeshBasicMaterial({ map: erp, color: hdr('#ffffff', .9) }), x, 2.1, z - .265, { shadow: false });
+        piece(group, new THREE.PlaneGeometry(1.1, .66), new THREE.MeshBasicMaterial({ map: erp, color: hdr('#ffffff', .9) }), x, 2.1, z - .265);
         piece(group, new THREE.BoxGeometry(.08, .35, .08), black, x, 1.6, z - .3);
         piece(group, new THREE.BoxGeometry(.8, .12, .8), black, x, .9, z + 1.1);
         piece(group, new THREE.BoxGeometry(.8, 1, .1), black, x, 1.45, z + 1.5);
@@ -156,7 +194,7 @@ const office = {
     // arquivos de aço, bebedouro, plantas
     for (const [x, z] of [[-10.5, -6], [10.5, -6], [-11, -2.5], [11, -2.5]]) {
       piece(group, new THREE.BoxGeometry(1, 2.6, 1), metal, x, 1.3, z);
-      for (let d = 0; d < 4; d++) piece(group, new THREE.BoxGeometry(.5, .06, .02), black, x, .5 + d * .6, z + .51, { shadow: false });
+      for (let d = 0; d < 4; d++) piece(group, new THREE.BoxGeometry(.5, .06, .02), black, x, .5 + d * .6, z + .51);
     }
     piece(group, new THREE.BoxGeometry(.7, 1.3, .7), std('#e8e8ec'), 9.5, .65, -9.5);
     piece(group, new THREE.CylinderGeometry(.3, .3, .8, 20), new THREE.MeshStandardMaterial({ color: '#7fc3ff', transparent: true, opacity: .7, roughness: .1 }), 9.5, 1.7, -9.5);
@@ -175,10 +213,10 @@ const office = {
       g.fillStyle = '#ff7a52'; g.font = 'bold 120px sans-serif'; g.textAlign = 'center';
       g.fillText('SVCompras 6', w / 2, 820);
     });
-    piece(group, new THREE.PlaneGeometry(64, 32), new THREE.MeshBasicMaterial({ map: wall, color: hdr('#ffffff', .55) }), 0, 10, -22, { shadow: false });
+    piece(group, new THREE.PlaneGeometry(64, 32), new THREE.MeshBasicMaterial({ map: wall, color: hdr('#ffffff', .55) }), 0, 10, -22);
     // lâmpadas no teto
     for (const z of [-6, -11, -16]) {
-      const lamp = piece(group, new THREE.BoxGeometry(6, .12, .5), new THREE.MeshBasicMaterial({ color: hdr('#ffffff', 2.2) }), 0, 11, z, { shadow: false });
+      const lamp = piece(group, new THREE.BoxGeometry(6, .12, .5), new THREE.MeshBasicMaterial({ color: hdr('#ffffff', 2.2) }), 0, 11, z, { dynamic: true });
       updaters.push(t => { lamp.material.color.setScalar(2 + Math.sin(t * 40 + z) * (Math.sin(t * .7) > .97 ? .8 : 0)); });
     }
   },
@@ -188,6 +226,7 @@ const office = {
 const waterfall = {
   id: 'cachoeira',
   name: 'Cachoeira do Lucas',
+  tagline: 'Queda d\'água, pedras e pinheiros',
   sky: () => sky('#000', [[.8, .35, .2, 'rgba(255,214,140,.65)']], 0, [[0, '#14304d'], [.55, '#3d7aa8'], [.8, '#f0a05a'], [1, '#f6c27a']]),
   fog: '#2f5f80',
   hemi: ['#d8f0ff', '#3a4a3a', 1.35],
@@ -214,7 +253,7 @@ const waterfall = {
   build({ group, updaters, particles }) {
     const stone = std('#6b6a62', { roughness: 1, flatShading: true });
     // lago em volta da plataforma
-    piece(group, new THREE.CircleGeometry(45, 64), std('#1f6f8b', { emissive: '#0b3a4a', emissiveIntensity: .4, roughness: .1, metalness: .3 }), 0, -1.4, 0, { shadow: false })
+    piece(group, new THREE.CircleGeometry(45, 64), std('#1f6f8b', { emissive: '#0b3a4a', emissiveIntensity: .4, roughness: .1, metalness: .3 }), 0, -1.4, 0)
       .rotation.x = -Math.PI / 2;
     // a cachoeira descendo (textura rolando)
     const fallTex = canvasTexture(256, 512, (g, w, h) => {
@@ -226,7 +265,7 @@ const waterfall = {
     });
     fallTex.wrapS = fallTex.wrapT = THREE.RepeatWrapping;
     fallTex.repeat.set(2, 2);
-    const fall = piece(group, new THREE.PlaneGeometry(7, 17), new THREE.MeshBasicMaterial({ map: fallTex, color: hdr('#ffffff', 1.1), transparent: true, opacity: .92 }), 0, 6.5, -20, { shadow: false });
+    const fall = piece(group, new THREE.PlaneGeometry(7, 17), new THREE.MeshBasicMaterial({ map: fallTex, color: hdr('#ffffff', 1.1), transparent: true, opacity: .92 }), 0, 6.5, -20, { dynamic: true });
     updaters.push((t, dt) => {
       fallTex.offset.y += dt * 1.1;
       if (Math.random() < dt * 40) {
@@ -256,6 +295,7 @@ const waterfall = {
 const throne = {
   id: 'trono',
   name: 'Trono do Floquinho',
+  tagline: 'O salão real do Rei do Mundo',
   sky: () => sky('#1a0710', [[.5, .3, .45, 'rgba(255,204,77,.28)'], [.15, .55, .3, 'rgba(200,30,60,.25)'], [.85, .55, .3, 'rgba(200,30,60,.25)']], 0),
   fog: '#1a0710',
   hemi: ['#ffe2b0', '#2a0a10', 1.15],
@@ -292,7 +332,7 @@ const throne = {
       piece(group, new THREE.BoxGeometry(1.4, .4, 1.4), gold, x, 11.1, z);
       piece(group, new THREE.BoxGeometry(1.4, .4, 1.4), gold, x, .2, z);
       if (i % 2 === 0) {
-        const b = piece(group, new THREE.PlaneGeometry(1.6, 3.6), new THREE.MeshStandardMaterial({ map: banner, side: THREE.DoubleSide, roughness: .8 }), x * .93, 6.5, z * .93, { shadow: false });
+        const b = piece(group, new THREE.PlaneGeometry(1.6, 3.6), new THREE.MeshStandardMaterial({ map: banner, side: THREE.DoubleSide, roughness: .8 }), x * .93, 6.5, z * .93, { dynamic: true });
         b.lookAt(0, 6.5, 0);
         updaters.push(t => { b.rotation.z = Math.sin(t * 1.3 + i) * .03; });
       }
@@ -333,6 +373,7 @@ const throne = {
 const gamer = {
   id: 'gamer',
   name: 'Quarto Gamer do Lord V',
+  tagline: 'LEDs, monitores e o ENEM chegando',
   sky: () => sky('#08060f', [[.3, .4, .35, 'rgba(138,77,255,.35)'], [.75, .45, .35, 'rgba(60,220,255,.22)']], 0),
   fog: '#08060f',
   hemi: ['#9c7bff', '#0a0614', .85],
@@ -384,7 +425,7 @@ const gamer = {
     piece(group, new THREE.BoxGeometry(.7, 1.4, .22), black, 0, 2.1, -11.66);
     // fitas de LED mudando de cor
     const leds = [[-7, 4, -15, .15, 7, .15], [7, 4, -15, .15, 7, .15], [0, 8, -16, 14, .15, .15], [0, .1, -16, 14, .1, .15]].map(([x, y, z, w, h, d], i) => {
-      const led = piece(group, new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color: '#ff3fd2' }), x, y, z, { shadow: false });
+      const led = piece(group, new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color: '#ff3fd2' }), x, y, z, { dynamic: true });
       updaters.push(t => led.material.color.setHSL((t * .1 + i * .15) % 1, 1, .55).multiplyScalar(2.2));
       return led;
     });
@@ -396,9 +437,9 @@ const gamer = {
       title.split('\n').forEach((l, i) => g.fillText(l, w / 2, 150 + i * 56));
     });
     for (const [x, title, color] of [[-10, 'LORD\nV', '#3a0a8a'], [-4.5, 'ENEM\n2026', '#0a3a7a'], [4.5, 'GAME\nOVER', '#5a0a2a'], [10, 'NÍVEL\n99', '#0a5a4a']]) {
-      piece(group, new THREE.PlaneGeometry(2.4, 3.4), new THREE.MeshBasicMaterial({ map: poster(title, color), color: hdr('#ffffff', .8) }), x, 6, -18.6, { shadow: false });
+      piece(group, new THREE.PlaneGeometry(2.4, 3.4), new THREE.MeshBasicMaterial({ map: poster(title, color), color: hdr('#ffffff', .8) }), x, 6, -18.6);
     }
-    piece(group, new THREE.PlaneGeometry(60, 30), std('#100c1a', { roughness: 1 }), 0, 10, -19, { shadow: false });
+    piece(group, new THREE.PlaneGeometry(60, 30), std('#100c1a', { roughness: 1 }), 0, 10, -19);
     piece(group, new THREE.BoxGeometry(2.6, 4, .8), std('#2a1f3d'), -10.5, 2, -9);
     ['#e8203f', '#2f6bff', '#2fbf71', '#ffcc4d', '#8a4dff'].forEach((c, i) => {
       for (let k = 0; k < 3; k++) piece(group, new THREE.BoxGeometry(.3, .8, .6), std(c), -11.5 + i * .45, .9 + k * 1.2, -8.7);

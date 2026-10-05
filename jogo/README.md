@@ -57,6 +57,7 @@ Amigo na mesma rede Wi-Fi não precisa do link público: use o endereço "Na sua
 | Altieres · Mestre dos Galaxys | Raio | Atualização Forçada: um Galaxy Fold gigante se abre, instala a atualização à força e despeja uma chuva de celulares |
 | Lucas · Skatista das Rochas | Terra | Mega Rampa: uma rampa de pedra brota do chão, ele sobe de skate, dá um 900 no ar e cai em cima do inimigo |
 | Tuba · Inimigo do Floco | Caçador | Fim do Reinado: um tubarão gigante salta do chão e abocanha o inimigo. Único capaz de derrubar o Floquinho (3,5× de dano, nunca erra e cauteriza, sem cura por 3 turnos), mas fraco contra todos os outros |
+| John Doe · O Noob Lendário | Cósmico → Sombra | Arremesso Lunar: voa até a Lua, arranca ela do céu e joga no inimigo, depois se cura e ganha escudo. Começa com pouca vida e, ao ser derrotado, renasce como **John Doe Corrompido** (fase 2) com a vida cheia |
 
 **Arenas:** cada partida sorteia uma: Arena Cósmica, Escritório do SVCompras, Cachoeira do Lucas, Trono do Floquinho ou Quarto Gamer do Lord V. No X1 online, os dois jogadores veem a mesma.
 

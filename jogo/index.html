@@ -25,6 +25,16 @@
   <div id="flash" aria-hidden="true"></div>
   <div id="fx-layer" aria-hidden="true"></div>
 
+  <!-- CARREGAMENTO: prepara arenas, bonecos e efeitos antes de jogar -->
+  <section class="loading" id="loading" role="status" aria-live="polite">
+    <div class="loading-wrap">
+      <p class="logo loading-logo">Duelo<br><span>dos Parças</span></p>
+      <div class="loading-bar" aria-hidden="true"><i id="loading-fill"></i></div>
+      <p class="loading-text"><span id="loading-step">Carregando</span> <b id="loading-pct">0%</b></p>
+      <p class="loading-tip" id="loading-tip"></p>
+    </div>
+  </section>
+
   <!-- MENU ---------------------------------------------------------------->
   <section class="screen" id="screen-title">
     <div class="title-wrap">
@@ -78,10 +88,25 @@
             <button class="btn" id="room-copy" type="button">Copiar</button>
           </div>
         </div>
+        <div class="room-arenas" id="room-arenas-wrap">
+          <p class="room-label">Arena</p>
+          <div class="arena-chips" id="room-arenas"></div>
+        </div>
         <p class="online-status" id="online-status"><span class="spinner" aria-hidden="true"></span>Esperando o amigo entrar…</p>
       </div>
       <p class="online-error" id="online-error" role="alert"></p>
       <div class="menu-actions"><button class="btn" id="online-back" type="button">Voltar</button></div>
+    </div>
+  </section>
+
+  <!-- ESCOLHER ARENA ---------------------------------------------------------->
+  <section class="screen" id="screen-arena" hidden>
+    <div class="team-wrap">
+      <p class="eyebrow">Antes da luta</p>
+      <h2 class="team-title">Escolha a arena</h2>
+      <p class="equip-sub">Passe o mouse para ver a arena ao fundo.</p>
+      <div class="arena-grid" id="arena-grid"></div>
+      <div class="menu-actions"><button class="btn" id="arena-back" type="button">Voltar</button></div>
     </div>
   </section>
 
@@ -168,6 +193,9 @@
   </section>
 
   <button class="mute" id="mute" type="button" aria-pressed="false" title="Som">🔊</button>
+  <button class="quality" id="quality" type="button" title="Qualidade gráfica (clique para trocar)">⚙️ <span id="quality-label">Auto</span></button>
+  <div class="fps" id="fps" hidden></div>
+  <div class="toast" id="toast" role="status" hidden></div>
   <button class="quit" id="quit" type="button" title="Voltar ao menu" hidden>✕</button>
 
   <noscript><p class="noscript">Este jogo precisa de JavaScript.</p></noscript>

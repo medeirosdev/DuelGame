@@ -350,6 +350,60 @@ CHARACTERS.push({
   ],
 });
 
+/* John Doe: ao ser derrotado na fase 1, vira a fase 2 (nextPhase) com vida cheia.
+   A fase 2 fica fora da seleção de time (hidden). selfHeal/selfShield: o golpe
+   também cura e dá escudo a quem usou. */
+CHARACTERS.push(
+  {
+    id: 'johndoe',
+    name: 'John Doe',
+    title: 'O Noob Lendário',
+    photo: 'JohnDoeFirstPhase.png',
+    face: { cx: .5, cy: .2, size: .3 },
+    cardPos: '50% 22%',
+    element: 'cosmo',
+    colors: { primary: '#f1cf0f', secondary: '#5fd0ff', accent: '#3cff3c' },
+    look: { blocky: true, skin: '#e2d36b', extras: [] },
+    hp: 75, atk: 14, def: 6,
+    nextPhase: 'johndoe2',
+    passive: { name: 'Segunda Fase', desc: 'Passiva: ao ser derrotado, renasce como John Doe Corrompido, com a vida cheia.', mods: {} },
+    abilities: [
+      { id: 'socos', name: '100 Socos', cost: 0, kind: 'attack', power: 2.6, hits: 5, vfx: 'hundredPunches',
+        desc: 'Cem socos em um segundo e meio. Recupera +1 de energia.' },
+      { id: 'kame', name: 'Kamekamehooooo', cost: 4, kind: 'attack', power: 26, vfx: 'kamehameha',
+        desc: 'Junta energia nas mãos e solta um raio gigante.' },
+      { id: 'reinicio', name: 'Reiniciar Sistema', cost: 5, kind: 'attack', power: 14, vfx: 'systemRestore', selfHeal: 20, selfShield: true,
+        desc: 'Se cura em 20, ganha escudo e ainda joga um raio no inimigo.' },
+      { id: 'lua', name: 'Arremesso Lunar', cost: 7, kind: 'attack', power: 40, vfx: 'moonThrow', ult: true, selfHeal: 25, selfShield: true,
+        desc: 'Voa até a Lua, arranca ela do céu e joga no inimigo. Depois se cura em 25 e ganha escudo.' },
+    ],
+  },
+  {
+    id: 'johndoe2',
+    hidden: true,
+    name: 'John Doe',
+    title: 'Fase 2 · Corrompido',
+    photo: 'JohnDoeSecondPhase.png',
+    face: { cx: .5, cy: .38, size: .32 },
+    cardPos: '50% 32%',
+    element: 'sombra',
+    colors: { primary: '#14080a', secondary: '#ff2a2a', accent: '#ff6a6a' },
+    look: { blocky: true, corrupted: true, skin: '#e2d36b', extras: [] },
+    hp: 115, atk: 17, def: 8,
+    passive: { name: 'Corrompido', desc: 'Passiva: rouba 15% do dano causado como vida.', mods: { lifesteal: .15 } },
+    abilities: [
+      { id: 'socos', name: '100 Socos.exe', cost: 0, kind: 'attack', power: 3.4, hits: 5, vfx: 'hundredPunches',
+        desc: 'Cem socos corrompidos. Recupera +1 de energia.' },
+      { id: 'kame', name: 'Kamekamehooooo.exe', cost: 4, kind: 'attack', power: 32, vfx: 'kamehameha',
+        desc: 'Um raio vermelho cheio de código, ainda maior.' },
+      { id: 'reinicio', name: 'Reiniciar Sistema', cost: 5, kind: 'attack', power: 18, vfx: 'systemRestore', selfHeal: 26, selfShield: true,
+        desc: 'Se cura em 26, ganha escudo e joga um raio corrompido.' },
+      { id: 'lua', name: 'Lua Corrompida', cost: 7, kind: 'attack', power: 50, vfx: 'moonThrow', ult: true, selfHeal: 30, selfShield: true,
+        desc: 'Arranca a Lua do céu, corrompe ela e arremessa. Depois se cura em 30 e ganha escudo.' },
+    ],
+  },
+);
+
 export const RULES = {
   maxEnergy: 10,
   startEnergy: 1,
@@ -359,6 +413,7 @@ export const RULES = {
   critChance: .1,
   critMult: 1.5,
   elementMult: 1.25,
+  swapPenalty: .2, // quem entra trocado causa 20% menos dano no próximo golpe
 };
 
 export const byId = id => CHARACTERS.find(c => c.id === id);

@@ -27,9 +27,16 @@ export const ease = {
 /* Relógio do jogo: avança junto com a renderização e pode ser desacelerado
    (câmera lenta do replay). Tweens e esperas seguem este relógio. */
 let simNow = 0;
-let timeScale = 1;
-export const getTimeScale = () => timeScale;
+let timeScale = 1;   // câmera lenta (replay)
+let freezeFactor = 1; // hit-stop: congela por alguns ms a cada golpe forte
+let freezeTimer = 0;
+export const getTimeScale = () => timeScale * freezeFactor;
 export function setTimeScale(scale) { timeScale = scale; }
+export function freeze(ms, factor = .04) {
+  freezeFactor = factor;
+  clearTimeout(freezeTimer);
+  freezeTimer = setTimeout(() => { freezeFactor = 1; }, ms);
+}
 
 const timers = new Set();
 export const wait = ms => new Promise(resolve => { timers.add({ until: simNow + ms, resolve }); });
@@ -43,7 +50,7 @@ export function tween(ms, fn, e = ease.inOut) {
 
 /* Chamado a cada quadro com o tempo real decorrido (ms). */
 export function updateTweens(realMs) {
-  simNow += realMs * timeScale;
+  simNow += realMs * timeScale * freezeFactor;
   for (const tw of tweens) {
     const t = Math.min(1, (simNow - tw.start) / tw.ms);
     tw.fn(tw.e(t), t);
@@ -121,6 +128,74 @@ export function labelSprite(text, color = '#5ff0ff', height = .7) {
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
   s.scale.set(height * W / H, height, 1);
   return s;
+}
+
+/* ---------------------------------------------------------------- texturas de relevo
+   Mapas de normais gerados por código (tileáveis): trama de tecido, fios de
+   pelo/pelúcia e cabelo. Dão textura às roupas sem nenhum arquivo de imagem. */
+function hash2(x, y, seed) {
+  const n = Math.sin(x * 127.1 + y * 311.7 + seed * 74.7) * 43758.5453;
+  return n - Math.floor(n);
+}
+function valueNoise(x, y, period, seed) {
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  const w = (a, b) => hash2(((a % period) + period) % period, ((b % period) + period) % period, seed);
+  return (w(xi, yi) * (1 - u) + w(xi + 1, yi) * u) * (1 - v) + (w(xi, yi + 1) * (1 - u) + w(xi + 1, yi + 1) * u) * v;
+}
+function normalMapFrom(size, height, strength) {
+  const h = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) h[y * size + x] = height(x, y);
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d');
+  const img = g.createImageData(size, size);
+  const at = (x, y) => h[((y + size) % size) * size + ((x + size) % size)];
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = (at(x + 1, y) - at(x - 1, y)) * strength;
+      const dy = (at(x, y + 1) - at(x, y - 1)) * strength;
+      const len = Math.hypot(dx, dy, 1);
+      const i = (y * size + x) * 4;
+      img.data[i] = (-dx / len * .5 + .5) * 255;
+      img.data[i + 1] = (-dy / len * .5 + .5) * 255;
+      img.data[i + 2] = (1 / len * .5 + .5) * 255;
+      img.data[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.userData.shared = true;
+  return tex;
+}
+export const fabricNormal = normalMapFrom(256, (x, y) => {
+  // trama: fios cruzados + irregularidade
+  const weave = Math.sin(x * Math.PI / 2) * Math.sin(y * Math.PI / 2) * .35;
+  return weave + valueNoise(x / 8, y / 8, 32, 1) * .5 + hash2(x, y, 2) * .15;
+}, 2.2);
+export const furNormal = normalMapFrom(256, (x, y) => {
+  // fios curtos e bagunçados
+  return valueNoise(x / 2.5, y / 9, 102, 3) * .7 + valueNoise(x / 6, y / 3, 43, 4) * .3 + hash2(x, y, 5) * .2;
+}, 3.2);
+export const hairNormal = normalMapFrom(256, (x, y) => valueNoise(x / 1.6, y / 22, 160, 6) * .8 + hash2(x, y, 7) * .2, 3.5);
+export const skinNormal = normalMapFrom(128, (x, y) => valueNoise(x / 3, y / 3, 43, 8) * .6 + hash2(x, y, 9) * .3, .9);
+
+/* Dígitos 0 e 1 (código corrompido do John Doe): texturas criadas uma vez só. */
+const digitCache = new Map();
+export function digitTexture(d, color = '#ff2a2a') {
+  const key = `${d}|${color}`;
+  if (!digitCache.has(key)) {
+    const tex = canvasTexture(64, 64, (g, w) => {
+      g.font = 'bold 54px monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.shadowColor = color; g.shadowBlur = 10;
+      g.fillStyle = color; g.fillText(String(d), w / 2, w / 2 + 2);
+    });
+    tex.userData.shared = true;
+    digitCache.set(key, tex);
+  }
+  return digitCache.get(key);
 }
 
 /* Coroa dourada (Lord V, Floquinho e os supremos deles). */

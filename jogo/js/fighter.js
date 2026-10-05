@@ -5,12 +5,57 @@
    ========================================================================== */
 
 import * as THREE from 'three';
-import { V, rand, ease, tween, wait, hdr, glowTexture, glowSprite, canvasTexture, makeCrown, makePhone, galaxyScreen, dispose } from './util.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import {
+  V, rand, ease, tween, wait, hdr, glowTexture, glowSprite, canvasTexture, makeCrown, makePhone, galaxyScreen, dispose,
+  fabricNormal, furNormal, hairNormal, skinNormal, digitTexture,
+} from './util.js';
 import { ELEMENTS } from './data.js';
 import { sfx } from './sfx.js';
 
 const R = .52; // raio da cabeça
 const UP = V(0, 1, 0);
+
+/* Injeta nos materiais do lutador: luz de contorno (cor do lado do jogador)
+   e o efeito de materializar/desintegrar com borda brilhante. */
+const FX_HEAD = /* glsl */`
+  varying vec3 vWorldP;
+  uniform vec3 uRim; uniform vec3 uEdge;
+  uniform float uDissolve; uniform float uDissolveDir; uniform float uBase;
+  float dHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+  float dNoise(vec3 x) {
+    vec3 i = floor(x); vec3 f = fract(x); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(dHash(i), dHash(i + vec3(1, 0, 0)), f.x), mix(dHash(i + vec3(0, 1, 0)), dHash(i + vec3(1, 1, 0)), f.x), f.y),
+               mix(mix(dHash(i + vec3(0, 0, 1)), dHash(i + vec3(1, 0, 1)), f.x), mix(dHash(i + vec3(0, 1, 1)), dHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+  }`;
+
+function patchMaterial(mat, uniforms) {
+  if (!mat.isMeshStandardMaterial || mat.userData.fx) return false;
+  mat.userData.fx = true;
+  mat.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldP;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWorldP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${FX_HEAD}`)
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+        float dEdge = 0.0;
+        if (uDissolve > 0.001) {
+          float h = clamp((vWorldP.y - uBase) / 2.8, 0.0, 1.0);
+          float v = mix(h, 1.0 - h, uDissolveDir) * 0.6 + dNoise(vWorldP * 5.0) * 0.4;
+          float thr = uDissolve * 1.15 - 0.08;
+          if (v < thr) discard;
+          dEdge = smoothstep(thr + 0.07, thr, v);
+        }`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        float rimF = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.0);
+        totalEmissiveRadiance += uRim * rimF + uEdge * dEdge * 6.0;`);
+  };
+  mat.customProgramCacheKey = () => 'fighter-fx';
+  return true;
+}
 
 export class Fighter {
   constructor(arena, char, side, face) {
@@ -32,14 +77,21 @@ export class Fighter {
     this.B = B;
     const { secondary } = char.colors;
     const mat = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: .75, metalness: .04, ...o });
+    const tiled = (tex, rep) => { const t = tex.clone(); t.repeat.set(rep, rep); t.needsUpdate = true; t.userData.shared = true; return t; };
+    const cloth = rep => ({ normalMap: tiled(fabricNormal, rep), normalScale: new THREE.Vector2(.55, .55) });
+    const furry = look.dog || look.shark;
+    // pele com leve aveludado; pelo e pelúcia com brilho de fibra (sheen)
+    const skinMat = furry
+      ? new THREE.MeshPhysicalMaterial({ color: look.skin, roughness: .9, sheen: 1, sheenRoughness: .5, sheenColor: new THREE.Color('#ffffff'), normalMap: tiled(furNormal, 3), normalScale: new THREE.Vector2(.9, .9) })
+      : new THREE.MeshPhysicalMaterial({ color: look.skin || '#d9a383', roughness: .52, sheen: .35, sheenRoughness: .6, sheenColor: new THREE.Color('#ffd9c4'), normalMap: tiled(skinNormal, 4), normalScale: new THREE.Vector2(.25, .25) });
     const m = this.mats = {
-      skin: mat(look.skin || '#d9a383', { roughness: .6 }),
-      top: mat(look.top?.color || '#222', { roughness: .9 }),
-      inner: mat(look.top?.inner || look.top?.color || '#222', { roughness: .9 }),
-      pants: mat(look.pants || '#222', { roughness: .85 }),
-      shoes: mat(look.shoes || '#222', { roughness: .45 }),
-      hair: mat(look.hair || '#111', { roughness: .95 }),
-      beard: mat(look.beard || look.hair || '#111', { roughness: 1 }),
+      skin: skinMat,
+      top: mat(look.top?.color || '#222', { roughness: .88, ...cloth(5) }),
+      inner: mat(look.top?.inner || look.top?.color || '#222', { roughness: .9, ...cloth(5) }),
+      pants: mat(look.pants || '#222', { roughness: .82, ...cloth(6) }),
+      shoes: mat(look.shoes || '#222', { roughness: .4, ...cloth(3) }),
+      hair: mat(look.hair || '#111', { roughness: .62, normalMap: tiled(hairNormal, 2), normalScale: new THREE.Vector2(1.1, 1.1) }),
+      beard: mat(look.beard || look.hair || '#111', { roughness: .8, normalMap: tiled(hairNormal, 3), normalScale: new THREE.Vector2(1, 1) }),
       dark: mat('#1d1b22', { roughness: .6, metalness: .3 }),
       white: mat('#f4f2ee', { roughness: .6 }),
     };
@@ -63,6 +115,7 @@ export class Fighter {
     if (look.entity) this.buildEntity();
     else if (look.dog) this.buildDog(look, face);
     else if (look.shark) this.buildShark(look, face);
+    else if (look.blocky) this.buildBlocky(look);
     else this.buildHuman(look, B, face);
 
     for (const extra of look.extras || []) this[`extra_${extra}`]?.(look, B);
@@ -76,28 +129,96 @@ export class Fighter {
     this.groundGlow.position.y = .04;
     root.add(this.groundGlow);
 
-    this.light = new THREE.PointLight(secondary, 1.3, 5);
-    this.light.position.set(0, 1.6, 1);
-    root.add(this.light);
+    // luz do lado (fixa na arena): um número constante de luzes evita
+    // recompilar os shaders de tudo quando alguém entra ou sai de campo
+    this.light = arena.sideLights[side];
+    this.light.color.set(secondary);
+    this.light.intensity = 1.3;
+
+    this.mergeParts();
+
+    // luz de contorno na cor do lado do jogador + dissolve
+    this.fx = {
+      uRim: { value: new THREE.Color(arena.sideColors[side]).multiplyScalar(.22) },
+      uEdge: { value: new THREE.Color(secondary) },
+      uDissolve: { value: 0 },
+      uDissolveDir: { value: 0 },
+      uBase: { value: this.home.y },
+    };
+    this.unpatched = [];
+    root.traverse(o => {
+      if (!o.isMesh && !o.isSprite) return;
+      const ok = [].concat(o.material).map(mm => patchMaterial(mm, this.fx) || mm.userData.fx).every(Boolean);
+      if (!ok && o !== this.groundGlow) this.unpatched.push(o);
+    });
+    this.baseScale = body.scale.clone();
 
     arena.scene.add(root);
+  }
+
+  /* Junta, dentro de cada parte do corpo, as peças que usam o mesmo material
+     (cabelo, tufos de pelo, detalhes da roupa…): bem menos chamadas de desenho.
+     Peças que o código mexe sozinhas ficam de fora. */
+  mergeParts() {
+    const keep = new Set([this.torso, this.core, this.badge, this.gem, ...this.arms.map(a => a.fist)].filter(Boolean));
+    const parents = new Set();
+    this.root.traverse(o => { if (o.isMesh && o.parent && o.parent !== this.root) parents.add(o.parent); });
+    for (const parent of parents) {
+      const buckets = new Map();
+      for (const o of [...parent.children]) {
+        if (!o.isMesh || keep.has(o) || o.children.length || Array.isArray(o.material)) continue;
+        const g = o.geometry;
+        const key = `${o.material.uuid}|${g.index ? 'i' : 'n'}|${Object.keys(g.attributes).sort().join(',')}`;
+        if (!buckets.has(key)) buckets.set(key, []);
+        buckets.get(key).push(o);
+      }
+      for (const list of buckets.values()) {
+        if (list.length < 2) continue;
+        const geos = list.map(o => { o.updateMatrix(); return o.geometry.clone().applyMatrix4(o.matrix); });
+        const merged = mergeGeometries(geos, false);
+        geos.forEach(g => g.dispose());
+        if (!merged) continue;
+        const mesh = new THREE.Mesh(merged, list[0].material);
+        mesh.castShadow = true;
+        parent.add(mesh);
+        for (const o of list) { o.removeFromParent(); o.geometry.dispose(); }
+      }
+    }
+  }
+
+  /* Achata/estica o corpo mantendo o volume (squash & stretch). */
+  squash(sy) {
+    const sx = 1 / Math.sqrt(Math.max(.2, sy));
+    this.body.scale.set(this.baseScale.x * sx, this.baseScale.y * sy, this.baseScale.z * sx);
+  }
+
+  /* 0 = inteiro, 1 = invisível. dir 1 monta de baixo para cima, 0 desfaz de baixo para cima. */
+  setDissolve(amount, dir = this.fx.uDissolveDir.value) {
+    this.fx.uDissolve.value = amount;
+    this.fx.uDissolveDir.value = dir;
+    for (const o of this.unpatched) o.visible = amount < .55;
   }
 
   /* ---------------------------------------------------------------- corpo humano */
   buildHuman(look, B, face) {
     const { add, mats: m, body } = this;
-      // pernas e tênis
-      for (const s of [-1, 1]) {
-        add(new THREE.CapsuleGeometry(.15 * Math.sqrt(B), .5, 6, 12), m.pants, s * .19 * B, .64, 0);
-        const shoe = add(new THREE.CapsuleGeometry(.12, .18, 6, 12), m.shoes, s * .19 * B, .12, .06);
+      // pernas (pivô no quadril, para correr) e tênis
+      this.legs = [-1, 1].map(s => {
+        const pivot = new THREE.Group();
+        pivot.position.set(s * .19 * B, .92, 0);
+        body.add(pivot);
+        add(new THREE.CapsuleGeometry(.15 * Math.sqrt(B), .5, 6, 12), m.pants, 0, -.28, 0, pivot);
+        const shoe = add(new THREE.CapsuleGeometry(.12, .18, 6, 12), m.shoes, 0, -.8, .06, pivot);
         shoe.rotation.x = Math.PI / 2;
         shoe.scale.set(1.15, 1, .9);
-      }
+        return { pivot, s };
+      });
       add(new THREE.CylinderGeometry(.3 * B, .31 * B, .26, 24), m.pants, 0, 1.0, 0);
 
       // tronco
       const torsoMat = look.top.type === 'jacket' ? m.top : m.top;
-      add(new THREE.CapsuleGeometry(.34, .44, 8, 22), torsoMat, 0, 1.43, 0).scale.set(B, 1, .74);
+      this.torso = add(new THREE.CapsuleGeometry(.34, .44, 8, 22), torsoMat, 0, 1.43, 0);
+      this.torso.scale.set(B, 1, .74);
       add(new THREE.CylinderGeometry(.11, .12, .2, 16), m.skin, 0, 1.9, 0);
       this.core = new THREE.Object3D();
       this.core.position.set(0, 1.5, .3);
@@ -169,10 +290,14 @@ export class Fighter {
       fist.scale.set(1, .7, 1.2);
       return { pivot, fist, s };
     });
-    for (const s of [-1, 1]) {
-      add(new THREE.CapsuleGeometry(.12, .34, 6, 12), fur, s * .24, .36, -.42);
-      add(new THREE.SphereGeometry(.13, 14, 10), fur, s * .24, .08, -.38).scale.set(1, .7, 1.2);
-    }
+    this.legs = [-1, 1].map(s => {
+      const pivot = new THREE.Group();
+      pivot.position.set(s * .24, .62, -.42);
+      body.add(pivot);
+      add(new THREE.CapsuleGeometry(.12, .34, 6, 12), fur, 0, -.26, 0, pivot);
+      add(new THREE.SphereGeometry(.13, 14, 10), fur, 0, -.54, .04, pivot).scale.set(1, .7, 1.2);
+      return { pivot, s };
+    });
 
     // rabo abanando
     this.tail = new THREE.Group();
@@ -207,6 +332,108 @@ export class Fighter {
       const a = (i / 7) * Math.PI * 2;
       add(new THREE.SphereGeometry(.12, 12, 10), fur, Math.cos(a) * .2, R * .9, Math.sin(a) * .2 - .08, head);
     }
+  }
+
+  /* ---------------------------------------------------------------- boneco blocado (John Doe) */
+  buildBlocky(look) {
+    const { add, body } = this;
+    const corrupted = look.corrupted;
+    const plastic = c => new THREE.MeshStandardMaterial({ color: c, roughness: .42, metalness: .05 });
+    const headMat = plastic(look.skin), torsoMat = plastic('#f1cf0f'), armMat = plastic('#cfc96e'), legMat = plastic('#6f8fc9');
+    this.flashMats = [headMat, torsoMat, armMat, legMat];
+    const RB = (w, h, d, r = .08) => new RoundedBoxGeometry(w, h, d, 3, r);
+
+    this.legs = [-1, 1].map(s => {
+      const pivot = new THREE.Group();
+      pivot.position.set(s * .31, 1.0, 0);
+      body.add(pivot);
+      add(RB(.6, 1.0, .62), legMat, 0, -.5, 0, pivot);
+      return { pivot, s };
+    });
+    this.torso = add(RB(1.24, 1.12, .62, .1), torsoMat, 0, 1.56, 0);
+    this.core = new THREE.Object3D();
+    this.core.position.set(0, 1.6, .35);
+    body.add(this.core);
+    this.arms = [-1, 1].map(s => {
+      const pivot = new THREE.Group();
+      pivot.position.set(s * .92, 2.02, 0);
+      body.add(pivot);
+      add(RB(.56, 1.1, .6), armMat, 0, -.48, 0, pivot);
+      const fist = new THREE.Object3D();
+      fist.position.set(0, -1.02, 0);
+      pivot.add(fist);
+      pivot.rotation.z = s * .12;
+      return { pivot, fist, s };
+    });
+
+    // cabeça com o rostinho clássico
+    const head = this.head = new THREE.Group();
+    head.position.set(0, 2.58, 0);
+    body.add(head);
+    add(RB(.92, .84, .92, .2), headMat, 0, 0, 0, head);
+    const faceTex = canvasTexture(256, 224, (g, w) => {
+      const eye = (x, fill, glow) => {
+        g.save();
+        if (glow) { g.shadowColor = glow; g.shadowBlur = 28; }
+        g.fillStyle = '#111'; g.beginPath(); g.ellipse(x, 86, 15, 22, 0, 0, Math.PI * 2); g.fill();
+        g.fillStyle = fill; g.beginPath(); g.ellipse(x, 86, 10, 16, 0, 0, Math.PI * 2); g.fill();
+        g.restore();
+      };
+      if (corrupted) { eye(86, '#ff2a2a', '#ff2a2a'); eye(170, '#111'); } else { eye(86, '#3cff3c'); eye(170, '#3cff3c'); }
+      g.strokeStyle = '#111'; g.lineWidth = 9; g.lineCap = 'round';
+      g.beginPath(); g.arc(w / 2, 112, 54, Math.PI * .18, Math.PI * .82); g.stroke();
+    });
+    this.faceMat = new THREE.MeshStandardMaterial({ map: faceTex, transparent: true, roughness: .6 });
+    add(new THREE.PlaneGeometry(.8, .7), this.faceMat, 0, -.02, .465, head).castShadow = false;
+
+    if (!corrupted) return;
+    // fase 2: metade preta e pixelada, borda vermelha, espinhos e código orbitando
+    this.glitchy = true;
+    const black = new THREE.MeshStandardMaterial({ color: '#020102', emissive: '#ff1a1a', emissiveIntensity: .04, roughness: .55, metalness: .1 });
+    const red = new THREE.MeshBasicMaterial({ color: hdr('#ff2a2a', 2.6) });
+    const leftArm = this.arms[0].pivot;
+    add(RB(.6, 1.14, .64), black, 0, -.48, 0, leftArm);
+    add(new THREE.BoxGeometry(.66, 1.16, .66), black, -.33, 1.56, 0);
+    add(new THREE.BoxGeometry(.64, .7, .66), black, 0, -.68, 0, this.legs[0].pivot);
+    for (let i = 0; i < 18; i++) {
+      // degraus de pixel na fronteira, com brilho vermelho
+      const y = .3 + (i / 18) * 2.2;
+      const x = rand(-.08, .14);
+      add(new THREE.BoxGeometry(.16, .16, .7), i % 3 ? black : red, x, y, 0);
+    }
+    for (const [x, y, z, rz] of [[-1.15, 2.45, -.2, .7], [-1.35, 1.9, -.25, 1.0], [-1.25, 1.25, -.2, 1.25], [-.95, 2.85, -.25, .35]]) {
+      const spike = add(new THREE.ConeGeometry(.22, 1.1, 4), black, x, y, z);
+      spike.rotation.z = rz;
+      const edge = add(new THREE.ConeGeometry(.08, 1.15, 4), red, x - .02, y, z + .12);
+      edge.rotation.z = rz;
+    }
+    const eyeGlow = glowSprite('#ff2a2a', .55, 2.2);
+    eyeGlow.position.set(-.18, .07, .5);
+    head.add(eyeGlow);
+    for (let i = 0; i < 14; i++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: digitTexture(i % 2), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      sp.scale.setScalar(.32);
+      this.root.add(sp);
+      this.orbiters.push({ obj: sp, radius: rand(.9, 1.5), height: rand(.4, 3), bob: .3, speed: rand(.6, 1.4) * (i % 2 ? 1 : -1), offset: rand(0, Math.PI * 2) });
+    }
+  }
+
+  /* Fase 1 dando pau antes de virar a fase 2. */
+  async glitchOut() {
+    this.posing = true;
+    this.fx.uEdge.value.set('#ff2a2a');
+    const ps = this.arena.particles;
+    await tween(1500, (k, t) => {
+      this.body.position.set(rand(-.18, .18) * k, 0, rand(-.1, .1) * k);
+      if (Math.random() < .25) this.hitFlash = 1;
+      this.setDissolve(Math.random() < .3 * k ? rand(.15, .5) : 0, 0);
+      this.squash(1 + Math.sin(t * 70) * .07 * k);
+      for (let n = 0; n < 3; n++) {
+        ps.emit({ pos: this.root.position.clone().add(V(rand(-.8, .8), rand(.2, 3), rand(-.5, .5))), vel: V(rand(-1, 1), rand(.5, 2), rand(-1, 1)), color: '#ffffff', color2: '#ff2a2a', intensity: 2.6, size: rand(.06, .16), life: .5, kind: Math.random() < .3 ? 1 : 0 });
+      }
+    }, ease.linear);
+    await tween(600, k => this.setDissolve(k, 0), ease.inQuad);
+    this.remove();
   }
 
   /* ---------------------------------------------------------------- tubarão de pelúcia (Tuba) */
@@ -674,6 +901,20 @@ export class Fighter {
   update(t, dt) {
     if (this.dead) return;
     const p = this.phase + t;
+    if (this.light.userData.owner === this || !this.light.userData.owner) {
+      this.light.userData.owner = this;
+      this.light.position.set(this.root.position.x, this.root.position.y + 1.6, this.root.position.z + 1);
+    }
+    // velocidade no chão: decide a corrida das pernas e a inclinação
+    const pos = this.root.position;
+    if (!this.lastPos) this.lastPos = pos.clone();
+    if (dt > 1e-4) {
+      const spd = Math.hypot(pos.x - this.lastPos.x, pos.z - this.lastPos.z) / dt;
+      this.speed = THREE.MathUtils.lerp(this.speed || 0, spd, Math.min(1, dt * 12));
+    }
+    this.lastPos.copy(pos);
+    const run = Math.min(1, (this.speed || 0) / 5);
+    this.runPhase = (this.runPhase || 0) + dt * (5 + (this.speed || 0) * 1.4);
     this.body.position.y = this.hop
       ? Math.abs(Math.sin(p * 3.2)) * .24 // pelúcia andando aos pulinhos
       : (this.hover || 0) + (this.lift || 0) + Math.sin(p * 2.2) * (this.hover ? .12 : .04);
@@ -683,11 +924,26 @@ export class Fighter {
     if (this.gem) this.gem.rotation.y += dt * 2;
     this.head.rotation.y = Math.sin(p * .7) * .14;
     this.head.rotation.z = Math.sin(p * 1.1) * .03;
+    if (this.legs) {
+      this.legs.forEach((l, i) => {
+        const stride = Math.sin(this.runPhase + i * Math.PI) * .95 * run;
+        l.pivot.rotation.x = THREE.MathUtils.lerp(l.pivot.rotation.x, stride, Math.min(1, dt * 18));
+      });
+    }
+    if (!this.hop && !this.hover) this.body.rotation.x = THREE.MathUtils.lerp(this.body.rotation.x, run * .28, Math.min(1, dt * 10));
+    if (this.torso) this.torso.scale.y = 1 + Math.sin(p * 2.2) * .03; // respiração
     if (!this.posing) {
       for (const a of this.arms) {
-        a.pivot.rotation.x = Math.sin(p * 2.2 + a.s) * .1;
+        const swing = -Math.sin(this.runPhase + (a.s > 0 ? 0 : Math.PI)) * .9 * run;
+        a.pivot.rotation.x = Math.sin(p * 2.2 + a.s) * .1 + swing;
         a.pivot.rotation.z = a.s * (.14 + Math.sin(p * 2.2) * .04);
       }
+    }
+    if (this.glitchy && !this.posing) {
+      // falhas de imagem rápidas, de vez em quando
+      this.glitchT = (this.glitchT ?? 1) - dt;
+      if (this.glitchT <= 0) { this.glitchT = rand(.5, 1.8); this.glitchFor = .09; this.glitchX = rand(-.14, .14); }
+      if (this.glitchFor > 0) { this.glitchFor -= dt; this.body.position.x = this.glitchX; } else this.body.position.x = 0;
     }
     if (this.tie) this.tie.rotation.z = Math.sin(p * 2.4) * .12;
     if (this.tail) this.tail.rotation[this.hop ? 'y' : 'z'] = Math.sin(p * 9) * .5;
@@ -711,9 +967,10 @@ export class Fighter {
     if (this.burning && Math.random() < dt * 40) {
       this.arena.particles.emit({
         pos: this.root.position.clone().add(V(rand(-.4, .4), rand(.3, 2.4), rand(-.3, .3))),
-        vel: V(rand(-.2, .2), rand(1, 2.2), 0), color: Math.random() < .5 ? '#ff6a1a' : '#ffc23a',
-        intensity: 2.5, size: rand(.15, .3), life: rand(.3, .6), grow: -.5,
+        vel: V(rand(-.2, .2), rand(1, 2.2), 0), color: '#ffe9a0', color2: '#ff2a00',
+        intensity: 2.2, size: rand(.15, .3), life: rand(.35, .65), grow: -.4,
       });
+      if (Math.random() < .25) this.arena.smoke.emit({ pos: this.root.position.clone().add(V(rand(-.3, .3), rand(1.5, 2.6), 0)), vel: V(0, .6, 0), color: '#2a2424', size: .6, life: 1.4, alpha: .35 });
     }
     if (this.stars) {
       this.stars.rotation.y += dt * 4;
@@ -724,37 +981,79 @@ export class Fighter {
       this.shield.material.uniforms.uTime.value = t;
     }
     this.hitFlash = Math.max(0, this.hitFlash - dt * 4);
-    for (const mm of this.flashMats) mm.emissive.setRGB(this.hitFlash * 1.6, this.hitFlash * 1.2, this.hitFlash * 1.2);
+    for (const mm of this.flashMats) mm.emissive.setRGB(this.hitFlash * 1.1, this.hitFlash * .75, this.hitFlash * .75);
   }
 
   /* ---------------------------------------------------------------- animações */
+  /* Materializa de baixo para cima, com borda brilhante e faíscas subindo. */
   async spawn() {
-    this.root.scale.setScalar(.001);
-    await tween(700, (k, t) => {
-      this.root.scale.setScalar(Math.max(.001, k));
-      this.root.rotation.y = this.facing + (1 - t) * Math.PI * 4;
-    }, ease.outBack);
+    this.setDissolve(1, 1);
+    this.fx.uEdge.value.set(this.char.colors.secondary);
+    const ps = this.arena.particles;
+    await tween(1000, (k, t) => {
+      this.setDissolve(1 - t, 1);
+      this.root.rotation.y = this.facing + (1 - k) * Math.PI * 1.5;
+      this.squash(.85 + k * .15);
+      const y = t * 2.6;
+      for (let n = 0; n < 4; n++) {
+        const a = rand(0, Math.PI * 2), r = rand(.3, .6);
+        ps.emit({ pos: this.root.position.clone().add(V(Math.cos(a) * r, y, Math.sin(a) * r)), vel: V(Math.cos(a) * .6, rand(.5, 1.5), Math.sin(a) * .6), color: '#ffffff', color2: this.char.colors.secondary, intensity: 2.6, size: rand(.06, .14), life: rand(.4, .8), kind: n === 0 ? 1 : 0, spin: 4 });
+      }
+    }, ease.outCubic);
+    this.setDissolve(0, 1);
+    // pequeno quique ao terminar de se formar
+    await tween(260, (k, t) => this.squash(1 + Math.sin(t * Math.PI) * .08), ease.outQuad);
+    this.squash(1);
+  }
+
+  /* Volta pro banco: some de cima para baixo com faíscas subindo. */
+  async recall() {
+    this.posing = true;
+    this.fx.uEdge.value.set(this.char.colors.secondary);
+    const ps = this.arena.particles;
+    await tween(650, (k, t) => {
+      this.setDissolve(k, 1);
+      this.light.intensity = 1.3 * (1 - k);
+      for (let n = 0; n < 3; n++) {
+        const a = rand(0, Math.PI * 2), r = rand(.3, .6);
+        ps.emit({ pos: this.root.position.clone().add(V(Math.cos(a) * r, (1 - t) * 2.6, Math.sin(a) * r)), vel: V(0, rand(1.5, 3), 0), color: '#ffffff', color2: this.char.colors.secondary, intensity: 2.4, size: rand(.06, .14), life: .6 });
+      }
+    }, ease.inQuad);
+    this.remove();
   }
 
   async castStart(color = this.char.colors.secondary, { rise = .35, ms = 450, swirl = 70 } = {}) {
     this.posing = true;
     const from = this.arms.map(a => a.pivot.rotation.x);
     const chargeColor = new THREE.Color(color);
-    const done = tween(ms, k => {
+    const ps = this.arena.particles;
+    // anel no chão que se fecha em volta do lançador
+    this.arena.implode(this.feet(), color, 3.2, ms);
+    const rate = swirl / (ms / 1000);
+    let spawnAcc = 0, last = 0;
+    await tween(ms, (k, t) => {
       this.arms.forEach((a, i) => { a.pivot.rotation.x = THREE.MathUtils.lerp(from[i], -2.7, k); });
       this.root.position.y = this.home.y + k * rise;
       this.glowMat.emissiveIntensity = 1.5 + k * 3;
+      this.squash(1 + Math.sin(t * Math.PI) * .05);
+      // energia girando em espiral até as mãos
+      const center = this.hand(0).lerp(this.hand(1), .5).add(V(0, .35, 0));
+      spawnAcc += (t - last) * (ms / 1000) * rate; last = t;
+      for (; spawnAcc >= 1; spawnAcc--) {
+        const a = rand(0, Math.PI * 2), r = rand(1.1, 2.2) * (1 - t * .5);
+        const off = V(Math.cos(a) * r, rand(-1, 1.2), Math.sin(a) * r);
+        const inward = off.clone().multiplyScalar(-2.4);
+        const tangent = V(-Math.sin(a), 0, Math.cos(a)).multiplyScalar(r * 3);
+        ps.emit({
+          pos: center.clone().add(off), vel: inward.add(tangent), color: '#ffffff', color2: chargeColor,
+          intensity: 2.6, size: rand(.06, .15), life: rand(.3, .45), drag: 1.5, kind: Math.random() < .2 ? 1 : 0, spin: 5,
+        });
+      }
     }, ease.outCubic);
-    const center = this.hand(0).lerp(this.hand(1), .5).add(V(0, .4, 0));
-    for (let k = 0; k < swirl; k++) {
-      const off = V(rand(-1, 1), rand(-1, 1), rand(-1, 1)).normalize().multiplyScalar(rand(1, 2.4));
-      const life = rand(.35, .6) * ms / 450;
-      this.arena.particles.emit({
-        pos: center.clone().add(off), vel: off.clone().multiplyScalar(-1 / life),
-        color: chargeColor, intensity: 3, size: rand(.06, .16), life,
-      });
-    }
-    await done;
+    // carga completa: clarão nas mãos
+    const center = this.hand(0).lerp(this.hand(1), .5).add(V(0, .35, 0));
+    ps.emit({ pos: center, color: '#ffffff', color2: chargeColor, intensity: 3, size: 1.4, life: .25, kind: 1, spin: 6 });
+    ps.emit({ pos: center, color: chargeColor, intensity: 2, size: 1.2, life: .3, kind: 2, grow: 1.5 });
     this.castRise = rise;
   }
 
@@ -778,18 +1077,28 @@ export class Fighter {
     const face = Math.atan2(dir.x, dir.z);
     const to = target.root.position.clone().sub(dir.clone().multiplyScalar(1.3));
     const main = this.punchArm();
+    // antecipação: agacha e recua um pouco antes do bote
+    const crouch = this.home.clone().sub(dir.clone().multiplyScalar(.3));
+    await tween(140, k => {
+      this.root.position.lerpVectors(this.home, crouch, k);
+      this.root.rotation.y = THREE.MathUtils.lerp(this.facing, face, k);
+      this.squash(1 - k * .16);
+      main.pivot.rotation.x = k * .5;
+    }, ease.outQuad);
     sfx('whoosh');
-    await tween(240, k => {
-      this.root.position.lerpVectors(this.home, to, k);
+    await tween(230, (k, t) => {
+      this.root.position.lerpVectors(crouch, to, k);
       this.root.position.y += Math.sin(k * Math.PI) * .5;
-      this.root.rotation.y = THREE.MathUtils.lerp(this.facing, face, Math.min(1, k * 2));
-      main.pivot.rotation.x = -k * .6;
+      this.squash(.84 + Math.sin(t * Math.PI) * .34); // estica no meio do salto
+      main.pivot.rotation.x = .5 - k * 1.1;
+      if (Math.random() < .7) this.arena.particles.emit({ pos: this.root.position.clone().add(V(rand(-.3, .3), rand(.3, 1.8), 0)), vel: dir.clone().multiplyScalar(-2), color: this.char.colors.secondary, intensity: 1.4, size: rand(.06, .12), life: .3 });
     }, ease.inQuad);
+    this.squash(.9);
     for (let i = 0; i < hits; i++) {
       const arm = i % 2 ? this.arms.find(a => a !== main) : main;
       await tween(70, k => { arm.pivot.rotation.x = -.6 - k * 1.1; arm.pivot.rotation.z = arm.s * (.14 + k * .25); }, ease.outQuad);
       onImpact?.(i);
-      await tween(110, k => { arm.pivot.rotation.x = -1.7 + k * 1.1; });
+      await tween(110, k => { arm.pivot.rotation.x = -1.7 + k * 1.1; this.squash(.9 + k * .1); });
     }
     await wait(80);
     const back = this.root.position.clone();
@@ -805,6 +1114,8 @@ export class Fighter {
   async hurt(strength = 1) {
     if (this.dead) return;
     this.hitFlash = 1;
+    this.squash(1 - Math.min(.3, .14 * strength));
+    tween(380, k => { if (!this.dead) this.squash(1 - Math.min(.3, .14 * strength) * (1 - k)); }, ease.outBack);
     const back = this.side === 0 ? -1 : 1;
     const from = this.home.clone();
     if (strength >= 2) {
@@ -815,7 +1126,9 @@ export class Fighter {
         this.body.rotation.z = back * -t * Math.PI * 2;
       }, ease.outQuad);
       this.body.rotation.z = 0;
-      this.arena.particles.burst(this.feet().add(V(0, .1, 0)), 40, { speed: 3, colors: ['#9b8cb8', '#6d6280'], size: .25, life: .7, drag: 2, intensity: .9 });
+      this.arena.dust(this.feet(), 36, 1.1);
+      this.squash(.72);
+      tween(320, k => this.squash(.72 + k * .28), ease.outBack);
       this.arena.shake(.3);
       await wait(150);
       await tween(450, k => { this.root.position.x = from.x + back * (1 - k) * dist; }, ease.inOut);
@@ -865,8 +1178,10 @@ export class Fighter {
           uniform vec3 uColor; uniform float uTime;
           varying vec3 vN; varying vec3 vV; varying vec3 vP;
           void main() {
-            float f = pow(1.0 - abs(dot(vN, vV)), 2.5);
-            vec2 hex = vec2(atan(vP.z, vP.x) * 6.0, vP.y * 10.0);
+            // clamp e o +1e-5 evitam NaN (pow de negativo / atan(0,0) nos polos),
+            // que o bloom espalharia em blocos pretos
+            float f = pow(clamp(1.0 - abs(dot(vN, vV)), 0.0, 1.0), 2.5);
+            vec2 hex = vec2(atan(vP.z, vP.x + 1e-5) * 6.0, vP.y * 10.0);
             float grid = smoothstep(.9, 1.0, max(abs(sin(hex.x * 1.5)), abs(sin(hex.y + uTime))));
             float bands = smoothstep(.92, 1.0, sin(vP.y * 18.0 - uTime * 3.0) * .5 + .5) * .35;
             gl_FragColor = vec4(uColor, f * .9 + (bands + grid * .25) * (f + .2) + .04);
@@ -901,22 +1216,25 @@ export class Fighter {
       this.body.position.y = -k * .1;
     }, ease.outBounce);
     this.arena.shake(.3);
-    await wait(300);
-    const meshes = [];
-    this.body.traverse(o => { if (o.isMesh) meshes.push(o); });
-    for (let k = 0; k < 300; k++) {
-      const mesh = meshes[k % meshes.length];
-      this.arena.particles.emit({
-        pos: mesh.getWorldPosition(V()).add(V(rand(-.2, .2), rand(-.2, .2), rand(-.2, .2))),
-        vel: V(rand(-.3, .3), rand(.8, 2.8), rand(-.3, .3)),
-        color: Math.random() < .5 ? this.char.colors.secondary : this.char.colors.primary,
-        intensity: 2.2, size: rand(.06, .16), life: rand(.8, 1.8),
-      });
-    }
-    await tween(700, k => {
-      this.root.scale.setScalar(1 - k * .999);
+    this.arena.dust(this.feet(), 30, 1);
+    await wait(350);
+    // desintegra em brasas, de baixo para cima
+    this.fx.uEdge.value.set('#ffb347');
+    const ps = this.arena.particles;
+    const base = this.root.position.clone();
+    await tween(1400, (k, t) => {
+      this.setDissolve(k, 0);
       this.light.intensity = 1.3 * (1 - k);
-    }, ease.inCubic);
+      const y = Math.max(0, k * 1.15 - .08) * 1.6;
+      for (let n = 0; n < 6; n++) {
+        ps.emit({
+          pos: base.clone().add(V(rand(-.8, .8), y + rand(0, .35), rand(-.5, .5))),
+          vel: V(rand(-.3, .3), rand(.8, 2.4), rand(-.3, .3)),
+          color: '#fff1c4', color2: n % 2 ? this.char.colors.secondary : '#ff5a1a', intensity: 2.6, size: rand(.05, .12), life: rand(.7, 1.5), kind: 3,
+        });
+      }
+      if (Math.random() < .3) this.arena.smoke.emit({ pos: base.clone().add(V(rand(-.5, .5), y, rand(-.3, .3))), vel: V(0, .8, 0), color: '#2a2530', size: .8, life: 1.6, alpha: .35 });
+    }, ease.inQuad);
     this.remove();
   }
 
@@ -935,5 +1253,8 @@ export class Fighter {
     this.posing = false;
   }
 
-  remove() { dispose(this.root); }
+  remove() {
+    if (this.light.userData.owner === this) { this.light.intensity = 0; this.light.userData.owner = null; }
+    dispose(this.root);
+  }
 }
