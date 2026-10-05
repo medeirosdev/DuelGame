@@ -364,6 +364,19 @@ body.in-battle .quit { top: auto; bottom: 14px; }
 .arena-chips .filter img { width: 28px; height: 18px; object-fit: cover; border-radius: 4px; vertical-align: middle; margin-right: 6px; }
 @media (max-width: 760px) { .arena-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } }
 
+/* combos em dupla */
+.ability.is-combo {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--c2) 26%, #1d1236), color-mix(in srgb, var(--c) 26%, #1d1236));
+  border-color: color-mix(in srgb, var(--c) 70%, transparent);
+}
+.ability.is-combo:not(:disabled) { animation: hand-in .5s var(--ease-out) both, ult-pulse 1.6s ease-in-out infinite; }
+.ability.is-combo .ability-tag { color: #fff; }
+.team-combos { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; min-height: 30px; margin-top: 4px; }
+.combo-chip { padding: 6px 12px; border-radius: 99px; font-size: 13px; background: color-mix(in srgb, var(--violet) 22%, transparent); border: 1px solid var(--violet); }
+.combo-hint { font-size: 13px; color: var(--dim); }
+.cutin-partner { margin-left: -60px; transform: skewY(6deg) rotate(5deg) !important; }
+.cutin.from-right .cutin-partner { margin-left: 0; margin-right: -60px; transform: skewY(-6deg) rotate(-5deg) !important; }
+
 /* trocar de carta */
 .ability.is-swap { border-style: dashed; }
 .status.swap { color: var(--violet); }

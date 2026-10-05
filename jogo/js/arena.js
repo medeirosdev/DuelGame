@@ -11,7 +11,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Particles, Smoke, Sparks, Decals, CinematicShader, PT } from './fx.js';
-import { ELEMENTS, photoUrl } from './data.js';
+import { ELEMENTS, photoUrl, baseId } from './data.js';
 import { sfx } from './sfx.js';
 import { Fighter } from './fighter.js';
 import { THEMES, themeById, mergeStatic } from './themes.js';
@@ -543,6 +543,7 @@ export class Arena {
     for (const update of this.updaters) update(t, dt);
     this.circles.forEach((c, i) => { c.rotation.z += dt * (i ? -.25 : .25); });
     for (const f of this.fighters) f?.update(t, dt);
+    if (this.assists) for (const f of this.assists) f.update(t, dt);
 
     if (Math.random() < dt * 30) {
       this.particles.emit({
@@ -645,6 +646,7 @@ export class Arena {
 
   clear() {
     this.epoch++;
+    if (this.assists) { for (const f of this.assists) f.remove(); this.assists.clear(); }
     this.decals.clear();
     this.cinemaShot = null;
     this.tint(null, 0, 200);
@@ -2074,6 +2076,186 @@ export class Arena {
     caster.posing = false;
   }
 
+  /* ---------------------------------------------------------------- combos em dupla */
+
+  /* O parceiro aparece ao lado (um pouco atrás) de quem chamou o combo. */
+  async summonAssist(caster, char) {
+    const face = await this.face(char);
+    const light = this.sideLights[caster.side];
+    const keep = { color: light.color.clone(), intensity: light.intensity };
+    const f = new Fighter(this, char, caster.side, face);
+    light.color.copy(keep.color);
+    light.intensity = keep.intensity;
+    const toward = caster.side === 0 ? 1 : -1;
+    f.home = caster.home.clone().add(V(-toward * .5, 0, -1.7));
+    f.root.position.copy(f.home);
+    (this.assists ??= new Set()).add(f);
+    f.setDissolve(1, 1);
+    sfx('summon');
+    this.shockwave(f.feet(), char.colors.secondary, 3, 500);
+    await tween(550, (k, t) => {
+      f.setDissolve(1 - t, 1);
+      for (let n = 0; n < 3; n++) {
+        this.particles.emit({ pos: f.root.position.clone().add(V(rand(-.5, .5), t * 2.6, rand(-.4, .4))), vel: V(0, rand(1, 2), 0), color: '#ffffff', color2: char.colors.secondary, intensity: 2.4, size: rand(.06, .14), life: .5 });
+      }
+    }, ease.outCubic);
+    f.setDissolve(0, 1);
+    return f;
+  }
+
+  async dismissAssist(f) {
+    if (!f) return;
+    await f.recall();
+    this.assists?.delete(f);
+  }
+
+  /* Briga de desenho animado: os dois somem numa nuvem de poeira com o alvo. */
+  async playFightCloud(a, b, target, hit, hits) {
+    const dest = target.feet();
+    const runners = [a, b];
+    runners.forEach(f => { f.posing = true; });
+    const starts = runners.map(f => f.root.position.clone());
+    sfx('whoosh');
+    await tween(350, k => runners.forEach((f, i) => f.root.position.lerpVectors(starts[i], dest.clone().add(V(i ? .45 : -.45, 0, .4)), k)), ease.inQuad);
+    runners.forEach(f => { f.root.visible = false; });
+    const words = ['POW!', 'AU AU!', 'NHAC!', 'TOMA!', 'KABUM!', 'SOCORRO!'];
+    let k = 0;
+    await tween(2200, (kk, t) => {
+      for (let n = 0; n < 2; n++) {
+        this.smoke.emit({ pos: dest.clone().add(V(rand(-1.2, 1.2), rand(.3, 2.4), rand(-.8, .8))), vel: V(rand(-1, 1), rand(-.3, .6), rand(-.5, .5)), color: '#dcd3c2', size: rand(1, 1.6), life: .6, alpha: .85, grow: .8, lift: 0 });
+      }
+      if (Math.random() < .4) this.particles.emit({ pos: dest.clone().add(V(rand(-1, 1), rand(.5, 2.2), .8)), color: '#ffffff', color2: '#ffd84a', intensity: 2.2, size: rand(.3, .6), life: .2, kind: 1, spin: 6 });
+      if (Math.random() < .15) this.shake(.25);
+      if (k < hits && t * hits >= k + .999) {
+        hit(); k++;
+        sfx('punch');
+        this.popText(target.side, pick(words), 'crit');
+      }
+    }, ease.linear);
+    runners.forEach((f, i) => { f.root.visible = true; f.root.position.copy(dest.clone().add(V(i ? .45 : -.45, 0, .4))); });
+    await tween(400, k => runners.forEach((f, i) => f.root.position.lerpVectors(dest.clone().add(V(i ? .45 : -.45, 0, .4)), f.home, k)), ease.outCubic);
+    runners.forEach(f => { f.posing = false; });
+  }
+
+  /* John Doe arremessa o Tuba como uma bola. */
+  async tossPlush(thrower, plush, target) {
+    plush.posing = true;
+    thrower.posing = true;
+    await tween(300, k => thrower.arms.forEach(a => { a.pivot.rotation.x = -2.6 * k; }), ease.outQuad);
+    const from = plush.root.position.clone();
+    const to = target.root.position.clone().add(V(target.side === 0 ? .9 : -.9, 0, .3));
+    sfx('whoosh');
+    await tween(650, (k, t) => {
+      plush.root.position.lerpVectors(from, to, k);
+      plush.root.position.y += Math.sin(t * Math.PI) * 3.2;
+      plush.body.rotation.x = t * Math.PI * 4;
+      thrower.arms.forEach(a => { a.pivot.rotation.x = -2.6 + t * 2.2; });
+      this.particles.emit({ pos: plush.root.position.clone().add(V(0, .9, 0)), color: '#ffffff', color2: plush.char.colors.secondary, intensity: 1.6, size: .14, life: .35 });
+    }, ease.inOut);
+    plush.body.rotation.x = 0;
+    thrower.posing = false;
+    return { from, to };
+  }
+
+  /* Coreografia de cada combo: junta os poderes dos dois. `hit()` aplica um golpe. */
+  async playDuo(a, caster, partnerChar, target, onHit) {
+    const assist = await this.summonAssist(caster, partnerChar);
+    const who = id => (baseId(caster.char) === id ? caster : assist);
+    const total = a.hits || 1;
+    let k = 0;
+    const hit = () => { if (k < total) onHit(k++); };
+    try {
+      switch (a.duo.id) {
+        case 'deploy-sv':
+          await Promise.all([who('daniel').castStart('#74f0c4'), who('atm').castStart('#ff7a52')]);
+          who('daniel').castEnd(); who('atm').castEnd();
+          await this.playErpPortal(who('atm'), target, hit);
+          await this.meteor(target, { size: 3, ms: 1200, from: V(target.side === 0 ? 6 : -6, 20, -10) });
+          hit();
+          break;
+        case 'auditoria':
+          await this.playMeeting(who('paulo'), target, hit);
+          await this.playLabelRain(who('atm'), target, hit, 3, ['Auditoria: REPROVADO', 'EnumCódigoTipo.Multa', 'Nota fiscal inválida', 'Prazo vencido']);
+          break;
+        case 'cracha-executivo':
+          await this.playGiantBadge(who('medeiros'), target, hit);
+          await this.playCar(who('paulo'), target, hit);
+          break;
+        case 'pedras-flamejantes':
+          await this.playMeteorShower(who('medeiros'), target, hit, total - 1);
+          await this.playBoulder(who('lucas'), target);
+          hit();
+          break;
+        case 'cachoeira-furiosa':
+          await who('aoki').castStart('#3ec8ff');
+          await this.playWaterJet(who('aoki'), target);
+          hit();
+          who('aoki').castEnd();
+          this.debris(target.feet().setY(.6), 10, { speed: 6, size: .35 });
+          await this.playTsunami(who('aoki'), target, () => { hit(); this.debris(target.chest(), 14, { speed: 9, size: .4 }); });
+          break;
+        case 'agua-eletricidade':
+          await who('aoki').castStart('#3ec8ff');
+          await this.playWaterJet(who('aoki'), target);
+          hit();
+          who('aoki').castEnd();
+          await who('thiago').castStart('#ffd84a');
+          await this.darken(true, 300);
+          for (let i = 0; i < total - 1; i++) {
+            await this.strike(target, i % 2 ? '#9fe8ff' : '#ffd84a', { thick: 1.4, offset: V(rand(-.3, .3), rand(-.2, .2), 0) });
+            hit();
+            await wait(180);
+          }
+          who('thiago').castEnd();
+          await this.darken(false, 500);
+          break;
+        case 'carregador-poste':
+          await this.playPoleZap(who('thiago'), target, hit);
+          await this.phoneRain(target, () => hit(), total - 1);
+          this.particles.burst(caster.chest(), 80, { speed: 4, color: '#ffd84a', color2: '#ffffff', size: .14, life: .8, drag: 2, kind: 1, spin: 4 });
+          break;
+        case 'app-producao':
+          await who('altieres').castStart('#ff6a1a');
+          who('altieres').castEnd();
+          await this.playPhoneBomb(who('altieres'), target);
+          hit();
+          await this.playBigMeteor(who('daniel'), target, hit);
+          break;
+        case 'dois-reis':
+          await this.playShadowRealm(who('lordv'), target, hit);
+          await this.playKingOfWorld(who('floquinho'), target, hit);
+          break;
+        case 'inimigos-intimos':
+          await this.playFightCloud(who('floquinho'), who('tuba'), target, hit, total);
+          break;
+        case 'brinquedos-vivos': {
+          const tuba = who('tuba');
+          const jd = who('johndoe');
+          const { from } = await this.tossPlush(jd, tuba, target);
+          await this.playSharkBite(tuba, target, hit);
+          const back = tuba.root.position.clone();
+          await tween(450, (kk, t) => {
+            tuba.root.position.lerpVectors(back, from, kk);
+            tuba.root.position.y = Math.sin(t * Math.PI) * 1.5;
+          }, ease.inOut);
+          tuba.root.position.copy(tuba.home);
+          tuba.posing = false;
+          await this.playHundredPunches(jd, target, () => hit(), total - 1);
+          break;
+        }
+        case 'controle-na-mao':
+          await this.playLabelRain(who('lordv'), target, hit, total - 1, ['↑ ↑ ↓ ↓', '← → ← →', 'B  A  START']);
+          await this.playKamehameha(who('johndoe'), target, hit);
+          break;
+        default:
+          hit();
+      }
+    } finally {
+      while (k < total) hit();
+      await this.dismissAssist(assist);
+    }
+  }
+
   /* Transformação: a fase 1 dá pau, se desfaz em código e a fase 2 surge. */
   async transform(side, nextChar) {
     const f = this.fighters[side];
@@ -2137,6 +2319,32 @@ export class Arena {
     dispose(phone);
     this.explode(to, { scale: 1.3 });
     this.particles.burst(to, 60, { speed: 8, colors: ['#4d8dff', '#ffffff'], size: .08, life: .6, gravity: 8, intensity: 3 });
+  }
+
+  /* Celulares caindo em cima do alvo (Galaxy Fold e combo do poste). */
+  async phoneRain(target, onHit, hits, blue = '#4d8dff') {
+    const falls = [];
+    for (let i = 0; i < hits; i++) {
+      const phone = makePhone({ w: .5, h: 1, screen: galaxyScreen, color: i % 2 ? '#c9ccd6' : '#16181f', glow: 1.6 });
+      const end = target.chest().add(V(rand(-.3, .3), rand(-.2, .2), .3));
+      const start = end.clone().add(V(rand(-1.5, 1.5), 9, rand(-1, .5)));
+      phone.position.copy(start);
+      this.scene.add(phone);
+      falls.push(tween(420, k => {
+        phone.position.lerpVectors(start, end, k);
+        phone.rotation.x += .3; phone.rotation.y += .2;
+      }, ease.inQuad).then(() => {
+        dispose(phone);
+        sfx('punch');
+        onHit(i);
+        this.particles.burst(end, 70, { speed: 7, colors: [blue, '#ffffff', '#7fd1ff'], size: .1, life: .6, drag: 2, intensity: 3 });
+        this.sparks.burst(end, 20, { speed: 9, colors: ['#ffffff', blue], life: .4, gravity: 8, len: .03 });
+        this.shockwave(target.feet(), blue, 3.5);
+        this.shake(.5);
+      }));
+      await wait(260);
+    }
+    await Promise.all(falls);
   }
 
   async playGalaxyFold(caster, target, onHit, hits) {
@@ -2211,28 +2419,7 @@ export class Arena {
     sfx('error');
     this.flash('#7fd1ff', .5);
 
-    // chuva de celulares em cima do alvo
-    const falls = [];
-    for (let i = 0; i < hits; i++) {
-      const phone = makePhone({ w: .5, h: 1, screen: galaxyScreen, color: i % 2 ? '#c9ccd6' : '#16181f', glow: 1.6 });
-      const end = target.chest().add(V(rand(-.3, .3), rand(-.2, .2), .3));
-      const start = end.clone().add(V(rand(-1.5, 1.5), 9, rand(-1, .5)));
-      phone.position.copy(start);
-      this.scene.add(phone);
-      falls.push(tween(420, k => {
-        phone.position.lerpVectors(start, end, k);
-        phone.rotation.x += .3; phone.rotation.y += .2;
-      }, ease.inQuad).then(() => {
-        dispose(phone);
-        sfx('punch');
-        onHit(i);
-        this.particles.burst(end, 70, { speed: 7, colors: [blue, '#ffffff', '#7fd1ff'], size: .1, life: .6, drag: 2, intensity: 3 });
-        this.shockwave(target.feet(), blue, 3.5);
-        this.shake(.5);
-      }));
-      await wait(260);
-    }
-    await Promise.all(falls);
+    await this.phoneRain(target, onHit, hits, blue);
     this.cinema(null);
     await tween(450, k => { panels[0].rotation.y = Math.PI * .98 * k; fold.scale.setScalar(Math.max(.01, 1 - k)); }, ease.inQuad);
     dispose(fold);
@@ -2371,7 +2558,7 @@ export class Arena {
     const hits = ability.hits || 1;
     const ult = ability.ult;
 
-    if (ult) {
+    if (ult && ability.vfx !== 'duo') {
       // carga: câmera fecha no lançador, que sobe brilhando
       const side = casterSide === 0 ? 1 : -1;
       this.cinema(caster.home.clone().add(V(side * 2.2, 2.4, 4.2)), caster.chest().add(V(0, .9, 0)));
@@ -2501,6 +2688,9 @@ export class Arena {
         break;
       case 'sharkAttack':
         await this.playSharkAttack(caster, target, onHit);
+        break;
+      case 'duo':
+        await this.playDuo(ability, caster, ability.partnerChar, target, onHit);
         break;
       case 'hundredPunches':
         await this.playHundredPunches(caster, target, onHit, hits);

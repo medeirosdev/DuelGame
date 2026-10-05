@@ -37,7 +37,7 @@ Amigo na mesma rede Wi-Fi não precisa do link público: use o endereço "Na sua
 2. Monte o time: clique em 3 cartas (o número mostra a ordem).
 3. Equipe os itens: até 6 por personagem, sem repetir o mesmo item. São 30 no total: 10 de ataque, 10 de defesa e 10 de assistência. Os ícones aparecem na carta e no painel da batalha. O jogo lembra o último equipamento de cada personagem.
 4. Escolha qual carta invocar. Ela voa até o círculo e o lutador 3D aparece.
-5. Na sua vez, escolha um poder (ou aperte 1–4). Cada turno dá +2 de energia (✦); o ataque básico é grátis e devolve +1.
+5. Na sua vez, escolha um poder (ou aperte 1–4), um combo em dupla ou troque de carta. Cada turno dá +2 de energia (✦); o ataque básico é grátis e devolve +1.
 6. Quando um lutador cai, o dono invoca o próximo. Vence quem derrubar as 3 cartas do outro.
 
 **Vantagem de elemento** (+25% de dano): ⚡ Raio › 🌊 Água › 🔥 Fogo › 🌌 Cósmico › 🪨 Terra › 🌑 Sombra › ⚡ Raio. 👑 Realeza fica fora da roda: não tem vantagem nem fraqueza.
@@ -58,6 +58,23 @@ Amigo na mesma rede Wi-Fi não precisa do link público: use o endereço "Na sua
 | Lucas · Skatista das Rochas | Terra | Mega Rampa: uma rampa de pedra brota do chão, ele sobe de skate, dá um 900 no ar e cai em cima do inimigo |
 | Tuba · Inimigo do Floco | Caçador | Fim do Reinado: um tubarão gigante salta do chão e abocanha o inimigo. Único capaz de derrubar o Floquinho (3,5× de dano, nunca erra e cauteriza, sem cura por 3 turnos), mas fraco contra todos os outros |
 | John Doe · O Noob Lendário | Cósmico → Sombra | Arremesso Lunar: voa até a Lua, arranca ela do céu e joga no inimigo, depois se cura e ganha escudo. Começa com pouca vida e, ao ser derrotado, renasce como **John Doe Corrompido** (fase 2) com a vida cheia |
+
+**Combos em dupla** (🤝): cada personagem faz combo com dois outros. Se o parceiro ainda estiver vivo no seu time (na mão), aparece um botão de combo junto com os poderes. Custa 7✦: o parceiro entra na arena, os dois atacam juntos e ele volta pro banco. O verso de cada carta mostra com quem ela combina, e a montagem do time avisa quais combos você formou.
+
+| Dupla | Combo |
+|---|---|
+| Daniel + Entidade ATM | Deploy no SVCompras: o portal do ERP se abre e o meteoro do deploy de sexta cai por ele |
+| Entidade ATM + Paulo | Auditoria do SVCompras: reunião sem pauta e multas do ERP caindo do céu (60% de atordoar) |
+| Paulo + Medeiros | Crachá Executivo: o crachá gigante prende o inimigo e o carro passa buzinando por cima (queima) |
+| Medeiros + Lucas | Chuva de Pedras Flamejantes: meteoros de fogo e, no final, a pedra gigante (queima) |
+| Lucas + Aoki | Cachoeira Furiosa: jato d'água e um tsunami carregando pedras |
+| Aoki + Thiago | Água e Eletricidade: encharca o inimigo e desce três raios (50% de atordoar) |
+| Thiago + Altieres | Carregador no Poste: choque do poste, chuva de celulares e +3✦ |
+| Altieres + Daniel | App em Produção: Note 7 explodindo e o meteoro do deploy logo atrás (queima) |
+| Lord V + Floquinho | Os Dois Reis: mãos de sombra prendem e o planeta coroado cai em cima (recupera 40% do dano) |
+| Floquinho + Tuba | Inimigos Íntimos: os rivais brigam numa nuvem de poeira e o inimigo apanha no meio |
+| Tuba + John Doe | Brinquedos Vivos: o John Doe arremessa o Tuba, ele morde e depois vêm os 100 socos |
+| John Doe + Lord V | Controle na Mão: o Lord V digita o código secreto e o John Doe solta o Kamekamehooooo |
 
 **Arenas:** cada partida sorteia uma: Arena Cósmica, Escritório do SVCompras, Cachoeira do Lucas, Trono do Floquinho ou Quarto Gamer do Lord V. No X1 online, os dois jogadores veem a mesma.
 

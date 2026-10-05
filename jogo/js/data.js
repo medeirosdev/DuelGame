@@ -381,6 +381,7 @@ CHARACTERS.push(
   {
     id: 'johndoe2',
     hidden: true,
+    comboAs: 'johndoe',
     name: 'John Doe',
     title: 'Fase 2 · Corrompido',
     photo: 'JohnDoeSecondPhase.png',
@@ -404,6 +405,51 @@ CHARACTERS.push(
   },
 );
 
+/* ---------------------------------------------------------------- combos em dupla
+   Cada personagem tem 2 parceiros. Com o parceiro vivo no time (na mão ou no
+   banco), aparece o botão de combo: o parceiro entra junto e os dois fazem o
+   golpe. hits/power valem para o golpe inteiro (como nos poderes). */
+export const COMBOS = [
+  { id: 'deploy-sv', pair: ['daniel', 'atm'], name: 'Deploy no SVCompras', power: 24, hits: 2,
+    effect: { type: 'stun', chance: .3 },
+    desc: 'O portal do ERP se abre e o meteoro do deploy de sexta cai por ele.' },
+  { id: 'auditoria', pair: ['atm', 'paulo'], name: 'Auditoria do SVCompras', power: 12, hits: 4,
+    effect: { type: 'stun', chance: .6 },
+    desc: 'Reunião sem pauta seguida de multas do ERP caindo do céu. 60% de chance de atordoar.' },
+  { id: 'cracha-executivo', pair: ['paulo', 'medeiros'], name: 'Crachá Executivo', power: 24, hits: 2,
+    effect: { type: 'burn', chance: 1, turns: 3, dmg: 6 },
+    desc: 'O crachá gigante prende o inimigo e o carro vem buzinando por cima. Queima por 3 turnos.' },
+  { id: 'pedras-flamejantes', pair: ['medeiros', 'lucas'], name: 'Chuva de Pedras Flamejantes', power: 10, hits: 5,
+    effect: { type: 'burn', chance: 1, turns: 3, dmg: 5 },
+    desc: 'Meteoros de fogo e, no final, a pedra gigante do Lucas.' },
+  { id: 'cachoeira-furiosa', pair: ['lucas', 'aoki'], name: 'Cachoeira Furiosa', power: 24, hits: 2,
+    effect: { type: 'stun', chance: .35 },
+    desc: 'Jato d\'água e um tsunami carregando pedras da cachoeira.' },
+  { id: 'agua-eletricidade', pair: ['aoki', 'thiago'], name: 'Água e Eletricidade', power: 13, hits: 4,
+    effect: { type: 'stun', chance: .5 },
+    desc: 'Encharca o inimigo e desce três raios nele. 50% de chance de atordoar.' },
+  { id: 'carregador-poste', pair: ['thiago', 'altieres'], name: 'Carregador no Poste', power: 13, hits: 4,
+    effect: { type: 'charge', amount: 3 },
+    desc: 'O poste dá o choque, chovem celulares carregados e o time recupera 3✦.' },
+  { id: 'app-producao', pair: ['altieres', 'daniel'], name: 'App em Produção', power: 24, hits: 2,
+    effect: { type: 'burn', chance: 1, turns: 3, dmg: 6 },
+    desc: 'Note 7 explodindo e o meteoro do deploy de sexta logo atrás.' },
+  { id: 'dois-reis', pair: ['lordv', 'floquinho'], name: 'Os Dois Reis', power: 26, hits: 2,
+    effect: { type: 'leech', ratio: .4 },
+    desc: 'Mãos de sombra prendem o inimigo e o planeta coroado cai em cima. Recupera 40% do dano.' },
+  { id: 'inimigos-intimos', pair: ['floquinho', 'tuba'], name: 'Inimigos Íntimos', power: 13, hits: 4,
+    effect: { type: 'stun', chance: .4 },
+    desc: 'Os rivais brigam numa nuvem de poeira e o inimigo apanha no meio.' },
+  { id: 'brinquedos-vivos', pair: ['tuba', 'johndoe'], name: 'Brinquedos Vivos', power: 17, hits: 3,
+    desc: 'O John Doe arremessa o Tuba como uma bola, ele morde e depois vêm os 100 socos.' },
+  { id: 'controle-na-mao', pair: ['johndoe', 'lordv'], name: 'Controle na Mão', power: 13, hits: 4,
+    effect: { type: 'stun', chance: .3 },
+    desc: 'O Lord V digita o código secreto no controle e o John Doe solta o Kamekamehooooo.' },
+];
+
+/* Fases extras contam como o personagem original para os combos. */
+export const baseId = c => c.comboAs || c.id;
+
 export const RULES = {
   maxEnergy: 10,
   startEnergy: 1,
@@ -414,6 +460,7 @@ export const RULES = {
   critMult: 1.5,
   elementMult: 1.25,
   swapPenalty: .2, // quem entra trocado causa 20% menos dano no próximo golpe
+  comboCost: 7,
 };
 
 export const byId = id => CHARACTERS.find(c => c.id === id);

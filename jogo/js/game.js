@@ -3,7 +3,7 @@
    ========================================================================== */
 
 import { Arena, wait, setTimeScale, THEMES } from './arena.js';
-import { CHARACTERS, ELEMENTS, BEATS, RULES, TEAM_SIZE, byId, photoUrl, artReady } from './data.js';
+import { CHARACTERS, ELEMENTS, BEATS, RULES, TEAM_SIZE, COMBOS, baseId, byId, photoUrl, artReady } from './data.js';
 import { sfx, unlockAudio, isMuted, setMuted } from './sfx.js';
 import { ITEMS, CATEGORIES, MAX_ITEMS, itemById, aggregateMods, addMods, randomLoadout } from './items.js';
 import { Net, seededRandom } from './net.js';
@@ -23,6 +23,37 @@ const ABORT = Symbol('abort');
 // fases extras (John Doe corrompido) não aparecem para escolher
 const PLAYABLE = CHARACTERS.filter(c => !c.hidden);
 const teamSize = Math.min(TEAM_SIZE, PLAYABLE.length);
+
+/* ---------------------------------------------------------------- combos em dupla */
+
+const partnerOf = (combo, id) => combo.pair.find(x => x !== id);
+const combosOf = id => COMBOS.filter(c => c.pair.includes(id));
+
+/* Combos que o personagem em campo pode usar: parceiro vivo no time (mão ou banco). */
+function availableCombos(side) {
+  const p = game.players[side];
+  if (!p.unit) return [];
+  const me = baseId(p.unit.char);
+  return combosOf(me).flatMap(combo => {
+    const partnerId = p.hand.find(id => baseId(byId(id)) === partnerOf(combo, me));
+    return partnerId ? [comboAbility(combo, partnerId)] : [];
+  });
+}
+
+/* O combo vira um "poder" como os outros (dano, custo, efeitos), com vfx 'duo'. */
+function comboAbility(combo, partnerId) {
+  return {
+    id: combo.id, name: combo.name, desc: combo.desc, cost: RULES.comboCost, kind: 'attack',
+    power: combo.power, hits: combo.hits, effect: combo.effect, vfx: 'duo', ult: true,
+    duo: combo, partner: partnerId, partnerChar: byId(partnerId),
+  };
+}
+
+/* Combos formados por um time (para mostrar na montagem do time). */
+const teamCombos = ids => {
+  const bases = ids.map(id => baseId(byId(id)));
+  return COMBOS.filter(c => c.pair.every(x => bases.includes(x)));
+};
 
 // retratos gerados a partir de logos precisam estar prontos antes de montar as cartas
 await artReady;
@@ -74,6 +105,7 @@ function cardHTML(c, items = []) {
         <span class="back-name">${c.name}</span>
         <ul class="back-desc">
           ${c.passive ? `<li><b>👑 ${c.passive.name}</b> — ${c.passive.desc}</li>` : ''}
+          <li><b>🤝 Combos com</b> ${combosOf(baseId(c)).map(k => byId(partnerOf(k, baseId(c)))?.name).join(' e ')}</li>
           ${c.abilities.map(a => `<li><b>${a.name}</b> — ${a.desc}</li>`).join('')}
         </ul>
         <span class="card-foil" aria-hidden="true"></span>
@@ -173,10 +205,14 @@ async function cutin(side, unit, ability) {
   el.style.setProperty('--c', ELEMENTS[unit.char.element].color);
   el.style.setProperty('--c2', unit.char.colors.secondary);
   el.classList.toggle('from-right', side === 1);
-  const img = el.querySelector('img');
+  const img = el.querySelector('.cutin-photo img');
   img.src = photoUrl(unit.char);
   img.style.objectPosition = unit.char.cardPos;
-  el.querySelector('small').textContent = `${unit.char.name} · Golpe supremo`;
+  const partner = ability.partnerChar;
+  const img2 = el.querySelector('.cutin-partner img');
+  el.querySelector('.cutin-partner').hidden = !partner;
+  if (partner) { img2.src = photoUrl(partner); img2.style.objectPosition = partner.cardPos; }
+  el.querySelector('small').textContent = partner ? `${unit.char.name} + ${partner.name} · Combo em dupla` : `${unit.char.name} · Golpe supremo`;
   el.querySelector('strong').textContent = ability.name;
   el.classList.remove('show');
   void el.offsetWidth;
@@ -313,6 +349,10 @@ function pickTeam(title, subtitle) {
         s.querySelector('.card').setAttribute('aria-pressed', String(i >= 0));
       }
       ok.disabled = picked.length !== teamSize;
+      const found = teamCombos(picked);
+      $('#team-combos').innerHTML = found.length
+        ? found.map(c => `<span class="combo-chip">🤝 <b>${c.name}</b> · ${c.pair.map(id => byId(id).name).join(' + ')}</span>`).join('')
+        : (picked.length ? '<span class="combo-hint">Dica: monte duplas para liberar combos (veja o verso das cartas).</span>' : '');
       ok.textContent = picked.length === teamSize ? 'Confirmar time' : `Escolha mais ${teamSize - picked.length}`;
     };
     for (const c of PLAYABLE) {
@@ -345,6 +385,13 @@ function pickTeam(title, subtitle) {
 }
 
 function cpuTeam() {
+  // metade das vezes a CPU monta o time em volta de um combo
+  if (Math.random() < .5) {
+    const combo = COMBOS[Math.floor(Math.random() * COMBOS.length)];
+    const team = [...combo.pair];
+    for (const c of shuffle(PLAYABLE)) if (team.length < teamSize && !team.includes(c.id)) team.push(c.id);
+    return team;
+  }
   // mistura elementos diferentes quando possível
   const byElement = new Map();
   for (const c of shuffle(PLAYABLE)) if (!byElement.has(c.element)) byElement.set(c.element, c.id);
@@ -636,6 +683,31 @@ function pickAbility(side) {
       });
       box.append(b);
     });
+    // combos em dupla com quem está vivo no time
+    for (const ca of availableCombos(side)) {
+      const b = document.createElement('button');
+      b.className = 'ability is-combo';
+      b.type = 'button';
+      b.style.setProperty('--c', ca.partnerChar.colors.secondary);
+      b.style.setProperty('--c2', u.char.colors.secondary);
+      const cost = costOf(u, ca);
+      b.innerHTML = `
+        <span class="ability-tag">🤝 Combo com ${ca.partnerChar.name}</span>
+        <span class="ability-head"><span class="ability-name">${ca.name}</span>${costHTML(cost)}</span>
+        <span class="ability-desc">${ca.desc}</span>`;
+      b.disabled = cost > p.energy;
+      if (b.disabled) b.title = `Precisa de ${cost}✦ de energia`;
+      b.addEventListener('pointerenter', () => { if (!b.disabled) sfx('hover'); });
+      b.addEventListener('click', () => {
+        if (!choose) return;
+        choose = null;
+        sfx('click');
+        box.innerHTML = '';
+        setPrompt('');
+        resolve(ca);
+      });
+      box.append(b);
+    }
     // trocar de carta: gasta o turno; quem entra causa menos dano no próximo golpe
     const sw = document.createElement('button');
     sw.className = 'ability is-swap';
@@ -973,7 +1045,7 @@ async function takeTurn(side, run) {
       await swapUnit(side, msg.swap, null, run);
       return;
     }
-    ability = u.char.abilities[msg.i];
+    ability = msg.combo ? availableCombos(side).find(c => c.id === msg.combo) : u.char.abilities[msg.i];
     if (!ability) throw new Error('Poder inválido recebido do amigo.');
   } else if (p.isCPU) {
     setPrompt('A CPU está pensando…');
@@ -994,7 +1066,9 @@ async function takeTurn(side, run) {
       await swapUnit(side, picked.id, picked.card, run);
       return;
     }
-    if (game.mode === 'online') net.send({ t: 'ability', i: u.char.abilities.indexOf(ability) });
+    if (game.mode === 'online') {
+      net.send(ability.duo ? { t: 'ability', combo: ability.id } : { t: 'ability', i: u.char.abilities.indexOf(ability) });
+    }
   }
   await act(side, ability, run);
 }
@@ -1124,6 +1198,10 @@ async function act(side, a, run) {
       const msg = { giantBadge: 'ACESSO NEGADO', meeting: 'Dormiu na reunião…' }[a.vfx] || 'Atordoado!';
       arena.popText(targetSide, msg, 'warn');
       log(`<b>${target.char.name}</b> ficou atordoado!`);
+    } else if (fx.type === 'charge') {
+      me.energy = Math.min(RULES.maxEnergy, me.energy + fx.amount);
+      arena.popText(side, `+${fx.amount}✦`, 'info');
+      log(`<b>${u.char.name}</b> recarregou ${fx.amount}✦ no poste.`);
     } else if (fx.type === 'drain') {
       const foe = game.players[targetSide];
       const taken = Math.min(foe.energy, fx.amount);
@@ -1300,7 +1378,7 @@ function cpuChoose(side) {
   const p = game.players[side];
   const u = p.unit;
   const foe = game.players[1 - side].unit;
-  const all = u.char.abilities;
+  const all = [...u.char.abilities, ...availableCombos(side)];
   const usable = all.filter(a => costOf(u, a) <= p.energy && !(a.kind === 'heal' && (u.hp >= u.maxHp || u.cauterized)));
   const hpPct = u.hp / u.maxHp;
 
