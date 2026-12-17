@@ -54,7 +54,7 @@ export const CARDS = [
   c('nao-testado', 'dano', 'rara', '🧨', 'Turbo Não Testado', 'Próximo ataque: +65% de dano, mas te machuca em 8', { boost: { dmg: .65 }, selfDmg: 8 }),
   c('ctrl-c', 'dano', 'epica', '📋', 'Ctrl+C Ctrl+V', 'Próximo ataque: +80% de dano', { boost: { dmg: .8 } }),
   c('motosserra', 'dano', 'epica', '🪚', 'Motosserra de Brinquedo', 'Próximo ataque: +50% de dano e ignora metade da DEF', { boost: { dmg: .5, pierce: .5 } }),
-  c('sexta-18h', 'dano', 'epica', '📅', 'Reunião Sexta às 18h', 'Próximo ataque: +15% de dano e deixa uma contagem de 2 turnos (25 de dano)', { boost: { dmg: .15, on: { doom: { turns: 2, dmg: 25 } } } }),
+  c('sexta-18h', 'dano', 'epica', '📅', 'Reunião Sexta às 18h', 'Próximo ataque: +15% de dano e uma bomba de 25 em 2 turnos', { boost: { dmg: .15, on: { doom: { turns: 2, dmg: 25 } } } }),
   c('mais-uma', 'dano', 'epica', '⏩', 'Só Mais Uma', 'Depois deste ataque, age de novo', { again: true }),
   c('bug', 'dano', 'lendaria', '👾', 'Bug em Produção', 'Próximo ataque: +120% de dano', { boost: { dmg: 1.2 } }),
 

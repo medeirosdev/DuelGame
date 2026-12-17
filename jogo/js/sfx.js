@@ -160,6 +160,17 @@ const sounds = {
     notes.forEach((f, i) => { tone('triangle', f, f, .45 + n * .12, .2, i * .07); tone('sine', f * 2, f * 2, .3 + n * .1, .06, i * .07); });
     if (n >= 3) { tone('sine', 98, 49, .9, .5); notes.forEach((f, i) => tone('sine', f * 1.5, f * 1.5, .6, .06, .5 + i * .06)); }
   },
+  /* emotes */
+  emDance() { // quatro compassos de um funk de 8 bits
+    for (let i = 0; i < 8; i++) { const t = i * .176 * 2; tone('sine', 120, 45, .14, .5, t); if (i % 2) burst('bandpass', 1800, 900, .1, .3, t, 1.5); tone('square', [330, 330, 392, 330, 440, 392, 330, 294][i], [330, 330, 392, 330, 440, 392, 330, 294][i], .12, .07, t + .17); }
+  },
+  emKiss()  { burst('bandpass', 900, 3400, .13, .35, .1, 5); tone('sine', 620, 1500, .12, .22, .78); tone('sine', 1500, 900, .1, .12, .88); [1046, 1318, 1568].forEach((f, i) => tone('triangle', f, f, .22, .09, 1 + i * .09)); },
+  emPoint() { [0, .7, 1.05].forEach((d, i) => { tone('sawtooth', i ? 311 : 233, i ? 300 : 225, i === 2 ? .5 : .2, .13, d); tone('square', i ? 155 : 116, i ? 150 : 112, i === 2 ? .5 : .2, .08, d); }); },
+  emLaugh() { for (let i = 0; i < 11; i++) { const f = 560 - i * 22 + (i % 3) * 60; tone('triangle', f, f * .62, .1, .22, i * .2); burst('bandpass', 1500, 800, .07, .12, i * .2, 3); } tone('sine', 900, 180, .5, .16, 2.3); },
+  /* narração, caixa, fotos e o sistema travado */
+  shout()   { tone('sawtooth', 196, 392, .16, .16); tone('sawtooth', 247, 494, .16, .12, .02); tone('sine', 110, 38, .5, .6, .08); burst('lowpass', 2600, 200, .35, .5, .08); },
+  shutter() { burst('highpass', 3000, 6000, .05, .5); tone('square', 1600, 700, .04, .15); burst('highpass', 2500, 5000, .06, .4, .1); },
+  osError() { tone('triangle', 494, 494, .1, .2); tone('triangle', 370, 350, .26, .22, .1); },
   win()     { [523, 659, 784, 1046, 1318].forEach((f, i) => tone('triangle', f, f, .4, .2, i * .12)); },
   lose()    { [392, 349, 311, 261].forEach((f, i) => tone('triangle', f, f * .98, .5, .18, i * .2)); },
 };

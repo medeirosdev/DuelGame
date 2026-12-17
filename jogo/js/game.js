@@ -3,13 +3,23 @@
    ========================================================================== */
 
 import { Arena, wait, setTimeScale, THEMES } from './arena.js';
-import { CHARACTERS, BOSSES, ELEMENTS, BEATS, RULES, TEAM_SIZE, COMBOS, baseId, byId, bossById, photoUrl, artReady } from './data.js';
+import { CHARACTERS, BOSSES, ELEMENTS, BEATS, RULES, TEAM_SIZE, COMBOS, baseId, byId, bossById, photoUrl, artReady, customCards } from './data.js';
 import { sfx, unlockAudio, isMuted, setMuted } from './sfx.js';
 import { ITEMS, CATEGORIES, MAX_ITEMS, itemById, aggregateMods, addMods, randomLoadout } from './items.js';
 import { CARD_RULES, CARD_KINDS, RARITY, CARDS, cardById, drawCard } from './cards.js';
 import { Net, seededRandom } from './net.js';
 import { createDuo } from './duo.js';
-import { rollChest, openChest, cancelChest, collection, addCards, spendCards } from './chest.js';
+import { createModes } from './modes.js';
+import { createCreator, loadCustom } from './creator.js';
+import { createPhoto } from './photo.js';
+import { SKINS, skinned, skinsOf, ownedSkins, wearing, wear, outfits, validOutfits, rollSkin } from './skins.js';
+import { EMOTES, emoteById } from './emotes.js';
+import { narrate, quiet, speak, canSpeak, isVoiceOn, setVoice } from './narrator.js';
+import { popupAttack, clearPopups, screenHack, scrambleButtons, crashScreen } from './glitch.js';
+import { track, award, myTitle, titleName, showHall } from './stats.js';
+import { rivalry } from './rivals.js';
+import { rollChest, openChest, cancelChest, collection, addCards, spendCards, TIERS } from './chest.js';
+import { powerCard } from './cardart.js';
 import { CHOICES, ORDER, PRESETS, savedChoice, saveChoice, guessLevel } from './quality.js';
 import { tween } from './util.js';
 
@@ -27,6 +37,10 @@ const ABORT = Symbol('abort');
 // fases extras (John Doe corrompido) não aparecem para escolher
 const PLAYABLE = CHARACTERS.filter(c => !c.hidden);
 const teamSize = Math.min(TEAM_SIZE, PLAYABLE.length);
+loadCustom();
+const AUTO = new URLSearchParams(location.search).has('autoplay'); // testes: ninguém clica
+/* A carta como este jogador a veste (variantes). */
+const charOf = (p, id) => skinned(byId(id), p.outfit?.[id]);
 
 /* ---------------------------------------------------------------- combos em dupla */
 
@@ -40,16 +54,16 @@ function availableCombos(side) {
   const me = baseId(p.unit.char);
   return combosOf(me).flatMap(combo => {
     const partnerId = p.hand.find(id => baseId(byId(id)) === partnerOf(combo, me));
-    return partnerId ? [comboAbility(combo, partnerId)] : [];
+    return partnerId ? [comboAbility(combo, partnerId, p)] : [];
   });
 }
 
 /* O combo vira um "poder" como os outros (dano, custo, efeitos), com vfx 'duo'. */
-function comboAbility(combo, partnerId) {
+function comboAbility(combo, partnerId, p) {
   return {
     id: combo.id, name: combo.name, desc: combo.desc, cost: RULES.comboCost, kind: 'attack',
     power: combo.power, hits: combo.hits, effect: combo.effect, vfx: 'duo', ult: true,
-    duo: combo, partner: partnerId, partnerChar: byId(partnerId),
+    duo: combo, partner: partnerId, partnerChar: charOf(p, partnerId),
   };
 }
 
@@ -66,6 +80,7 @@ for (const c of CHARACTERS) {
   if (!c.hero) continue;
   try { c.art = arena.portrait(c, await arena.face(c)); } catch (err) { console.warn(`Retrato de ${c.name} falhou:`, err); }
 }
+for (const b of BOSSES) if (b.hero) b.art = arena.portrait(b, null);
 
 
 let game = { run: 0 };
@@ -96,9 +111,10 @@ function cardHTML(c, items = []) {
           <img src="${photoUrl(c)}" alt="" style="object-position:${c.cardPos}" draggable="false">
           <span class="card-beats" title="Vantagem de elemento">${beatsText}</span>
           ${items.length ? `<span class="card-items">${itemIcons(items)}</span>` : ''}
+          ${c.skin ? `<span class="card-skin" aria-hidden="true">${c.skin.icon}</span>` : ''}
         </div>
         <p class="card-name">${c.name}</p>${rarity ? `<span class="card-legend">${rarity}</span>` : ''}
-        <p class="card-title">${c.title}</p>
+        <p class="card-title">${c.skin ? c.skin.name : c.title}</p>
         <ul class="card-abilities">
           ${c.abilities.map(a => `<li class="${a.ult ? 'is-ult' : ''}"><span class="ab-name">${a.name}</span>${costHTML(a.cost)}</li>`).join('')}
         </ul>
@@ -116,7 +132,7 @@ function cardHTML(c, items = []) {
         <span class="back-name">${c.name}</span>
         <ul class="back-desc">
           ${c.passive ? `<li><b>${c.mythic ? '🐉' : c.legendary ? '✨' : '👑'} ${c.passive.name}</b> — ${c.passive.desc}</li>` : ''}
-          <li><b>🤝 Combos com</b> ${combosOf(baseId(c)).map(k => byId(partnerOf(k, baseId(c)))?.name).join(' e ')}</li>
+          ${c.custom ? '<li><b>🧬 Carta criada</b> — feita neste navegador.</li>' : `<li><b>🤝 Combos com</b> ${combosOf(baseId(c)).map(k => byId(partnerOf(k, baseId(c)))?.name).join(' e ')}</li>`}
           ${c.abilities.map(a => `<li><b>${a.name}</b> — ${a.desc}</li>`).join('')}
         </ul>
         <span class="card-foil" aria-hidden="true"></span>
@@ -132,6 +148,8 @@ function makeCard(c, items = []) {
   card.style.setProperty('--el', ELEMENTS[c.element].color);
   card.style.setProperty('--c1', c.colors.secondary);
   card.style.setProperty('--c2', c.colors.primary);
+  if (c.skin) { card.classList.add('has-skin'); card.style.setProperty('--sk', c.skin.color); }
+  if (c.custom) card.classList.add('is-custom');
   card.innerHTML = cardHTML(c, items);
   attachTilt(card);
   return card;
@@ -235,6 +253,7 @@ async function cutin(side, unit, ability) {
   void el.offsetWidth;
   el.classList.add('show');
   sfx('charge');
+  speak(`${unit.char.name}. ${ability.name}!`);
   await wait(1500);
   el.classList.remove('show');
 }
@@ -279,8 +298,13 @@ function leaveBattle() {
   arena.clear();
   arena.setMode('menu');
   arena.setTheme(THEMES[Math.floor(Math.random() * THEMES.length)].id);
+  photo.close();
+  creator.close();
+  clearPopups();
+  screenHack(null);
   document.body.classList.remove('in-battle', 'boss-mode');
-  for (const id of ['#hud', '#screen-end', '#screen-team', '#screen-equip', '#screen-online', '#screen-arena', '#screen-boss', '#screen-album', '#quit']) $(id).hidden = true;
+  document.querySelectorAll('.screen').forEach(x => { x.hidden = true; });
+  for (const id of ['#hud', '#quit', '#spectator', '#roulette', '#skin-pop']) $(id).hidden = true;
   clearBottom();
   renderDeck();
   $('#log').innerHTML = '';
@@ -289,6 +313,7 @@ function leaveBattle() {
 function showMenu() {
   leaveBattle();
   duo.leaveRoom();
+  modes.leaveRoom();
   if (net.connected) net.leave();
   $('#screen-title').hidden = false;
   const owned = Object.values(collection()).reduce((t, n) => t + n, 0);
@@ -314,6 +339,7 @@ const saveArena = id => { try { localStorage.setItem(ARENA_KEY, id); } catch { /
 const arenaOptions = () => [{ id: 'random', name: 'Sorteada', tagline: 'Uma arena surpresa a cada luta' }, ...THEMES];
 
 function pickArena() {
+  if (AUTO) return Promise.resolve('random');
   return new Promise(resolve => {
     $('#screen-title').hidden = true;
     $('#screen-arena').hidden = false;
@@ -368,7 +394,8 @@ function renderRoomArenas() {
 
 /* `mate` (2x2): { name, ids, onPick, onSync } mostra ao vivo o que o parceiro
    está escolhendo e conta os combos com as cartas dele. */
-function pickTeam(title, subtitle, { roles = null, size = teamSize, mate = null } = {}) {
+function pickTeam(title, subtitle, { roles = null, size = teamSize, mate = null, custom = false } = {}) {
+  if (AUTO) return Promise.resolve(shuffle(PLAYABLE).slice(0, size).map(c => c.id));
   return new Promise(resolve => {
     $('#screen-title').hidden = true;
     $('#screen-team').hidden = false;
@@ -396,7 +423,8 @@ function pickTeam(title, subtitle, { roles = null, size = teamSize, mate = null 
         : (picked.length ? '<span class="combo-hint">Dica: monte duplas para liberar combos (veja o verso das cartas).</span>' : '');
       ok.textContent = picked.length === size ? 'Confirmar time' : `Escolha mais ${size - picked.length}`;
     };
-    for (const c of PLAYABLE) {
+    for (const base of [...(custom ? customCards() : []), ...PLAYABLE]) {
+      const c = skinned(base, wearing(base.id));
       const card = makeCard(c);
       const s = slot(card, { label: `Escolher ${c.name}` });
       s.dataset.id = c.id;
@@ -484,7 +512,7 @@ function renderSleeve() {
     b.style.setProperty('--k', CARD_KINDS[c.kind].color);
     b.setAttribute('aria-pressed', String(!!on));
     b.title = c.desc;
-    b.innerHTML = `<span>${c.icon}</span><b>${c.name}</b><small>${on ? 'na manga' : `×${all[c.id]}`}</small>`;
+    b.innerHTML = `${powerCard(c, { count: all[c.id] })}${on ? '<small>Na manga</small>' : ''}`;
     b.onclick = () => {
       if (on) sleevePick = sleevePick.filter(x => x !== c.id);
       else if (sleevePick.length < CARD_RULES.sleeve) sleevePick.push(c.id);
@@ -502,14 +530,34 @@ function showAlbum() {
   const kinds = CARDS.filter(c => all[c.id]).length;
   $('#album-sub').textContent = `${kinds} de ${CARDS.length} descobertas. Vença lutas para abrir baús; as míticas só saem deles.`;
   const order = [...CARDS].sort((a, b) => !!all[b.id] - !!all[a.id]); // as suas primeiro
-  $('#album').innerHTML = order.map(c => `<div class="album-card is-${c.rarity}${all[c.id] ? '' : ' is-missing'}" style="--k:${CARD_KINDS[c.kind].color}">
-    <span class="album-icon">${all[c.id] ? c.icon : '❔'}</span><b>${all[c.id] ? c.name : '???'}</b><p>${all[c.id] ? c.desc : RARITY[c.rarity].name}</p>${all[c.id] ? `<small>×${all[c.id]}</small>` : ''}</div>`).join('');
+  $('#album').innerHTML = order.map(c => powerCard(c, { count: all[c.id], locked: !all[c.id] })).join('');
+  for (const el of $('#album').children) if (!el.classList.contains('is-locked')) attachTilt(el);
+  const own = ownedSkins();
+  $('#album-skins-sub').textContent = `${own.length} de ${SKINS.length}. Saem dos baús, junto com as cartas.`;
+  $('#album-skins').replaceChildren(...SKINS.map(x => {
+    const card = makeCard(skinned(byId(x.char), x.id)), has = own.includes(x.id);
+    card.classList.toggle('is-locked', !has);
+    const box = document.createElement('div');
+    box.className = 'album-skin';
+    box.append(card);
+    box.insertAdjacentHTML('beforeend', `<p>${has ? x.name : `🔒 ${x.name}`}</p>`);
+    return box;
+  }));
   $('#screen-title').hidden = true;
   $('#screen-album').hidden = false;
 }
 
+/* Escolha da roupa: só aparece para quem tem variante, e avisa quando falta ganhar. */
+function skinRow(c) {
+  const all = skinsOf(c.id), own = ownedSkins();
+  if (!all.length) return '';
+  const on = wearing(c.id);
+  return `<div class="skin-row"><button type="button" data-skin="" aria-pressed="${!on}">👕 Normal</button>${all.map(s => `<button type="button" data-skin="${s.id}" aria-pressed="${on === s.id}" ${own.includes(s.id) ? '' : 'disabled title="Sai dos baús"'} style="--c:${s.color}">${own.includes(s.id) ? s.icon : '🔒'} ${s.name}</button>`).join('')}</div>`;
+}
+
 function equipTeam(team, eyebrow, storeKey) {
   sleevePick = [];
+  if (AUTO) return Promise.resolve(Object.fromEntries(team.map(id => [id, randomLoadout()])));
   renderSleeve();
   return new Promise(resolve => {
     const saved = loadSaved(storeKey);
@@ -564,12 +612,14 @@ function equipTeam(team, eyebrow, storeKey) {
               : '<span class="slot" aria-hidden="true"></span>';
           }).join('')}
         </div>
+        ${skinRow(c)}
         <dl class="equip-stats">${stat('Vida', c.hp, m.hp || 0)}${stat('ATK', c.atk, m.atk || 0)}${stat('DEF', c.def, m.def || 0)}</dl>
         <ul class="equip-effects">
           ${c.passive ? `<li style="--cat:var(--gold)"><span>👑</span>${c.passive.desc}</li>` : ''}
           ${ids.length ? ids.map(itemById).map(i => `<li style="--cat:${CATEGORIES[i.cat].color}"><span>${i.icon}</span>${i.desc}</li>`).join('') : '<li class="empty">Nenhum item ainda. Clique nos itens ao lado para equipar.</li>'}
         </ul>`;
       $('#equip-char').querySelectorAll('.slot.is-full').forEach(b => { b.onclick = () => toggle(b.dataset.item); });
+      $('#equip-char').querySelectorAll('[data-skin]').forEach(b => { b.onclick = () => { if (b.disabled) return; wear(current, b.dataset.skin || null); sfx('card'); renderChar(); }; });
     };
 
     const renderItems = () => {
@@ -617,6 +667,7 @@ function buildPanel(side) {
     <div class="pp-portrait"><img alt=""></div>
     <div class="pp-info">
       <div class="pp-row"><span class="pp-name"></span><span class="pp-owner"></span></div>
+      <span class="pp-title"></span>
       <div class="hpbar"><i class="hp-lag"></i><i class="hp-fill"></i><span class="hp-text"></span></div>
       <div class="pp-meta"><div class="energy"></div><div class="statuses"></div></div>
       <div class="pp-items"></div>
@@ -659,6 +710,8 @@ function renderHUD() {
     el.classList.toggle('is-active', game.turn === side && !game.over);
     el.classList.toggle('is-empty', !u);
     el.querySelector('.pp-owner').textContent = p.name;
+    el.querySelector('.pp-owner').title = titleName(p.title);
+    el.querySelector('.pp-title').textContent = titleName(p.title);
     el.querySelector('.pp-name').textContent = u ? u.char.name : '—';
     const img = el.querySelector('.pp-portrait img');
     const src = u ? photoUrl(u.char) : '';
@@ -680,16 +733,14 @@ function renderHUD() {
     const itemsEl = el.querySelector('.pp-items');
     if (itemsEl.dataset.html !== itemsHTML) { itemsEl.innerHTML = itemsHTML; itemsEl.dataset.html = itemsHTML; }
     const deck = el.querySelector('.pp-deck');
-    deck.innerHTML = Array.from({ length: teamSize }, (_, i) => `<i class="${i < p.defeated ? 'used' : ''}"></i>`).join('');
-    deck.title = `${teamSize - p.defeated} cartas restantes`;
+    deck.innerHTML = Array.from({ length: p.size }, (_, i) => `<i class="${i < p.defeated ? 'used' : ''}"></i>`).join('');
+    deck.title = `${p.size - p.defeated} cartas restantes`;
   }
   $('#turn-round').textContent = `Rodada ${Math.max(1, Math.ceil(game.turnCount / 2))}`;
   const who = $('#turn-who');
   if (game.turn == null) { who.textContent = 'Invocação'; who.style.color = ''; return; }
   const p = game.players[game.turn];
-  who.textContent = game.mode === 'cpu' ? (p.isCPU ? 'Vez da CPU' : 'Sua vez')
-    : game.mode === 'online' ? (p.isRemote ? `Vez de ${p.name}` : 'Sua vez')
-      : `Vez do ${p.name}`;
+  who.textContent = p.isMe ? 'Sua vez' : p.name === 'CPU' ? 'Vez da CPU' : `Vez de ${p.name}`;
   who.style.color = SIDE_COLORS[game.turn];
 }
 
@@ -736,7 +787,7 @@ function pickCard(side, { cancelable = false } = {}) {
     const hand = $('#hand');
     hand.innerHTML = '';
     $('#abilities').innerHTML = '';
-    const who = game.mode === 'cpu' ? '' : `${p.name}, `;
+    const who = p.isMe ? '' : `${p.name}, `;
     setPrompt(cancelable ? `${who}escolha quem entra no lugar (Esc volta)` : `${who}escolha uma carta para invocar`);
     const onEsc = e => { if (e.key === 'Escape') cancel(); };
     // limpa o botão "Voltar" e o Esc ao escolher ou cancelar
@@ -756,10 +807,10 @@ function pickCard(side, { cancelable = false } = {}) {
       addEventListener('keydown', onEsc);
       $('#abilities').append(back);
     }
-    const slots = p.hand.map(byId).map(c => {
+    const slots = p.hand.map(id => charOf(p, id)).map(c => {
       const card = makeCard(c, p.loadout[c.id]);
       const s = slot(card, { label: `Invocar ${c.name}` });
-      const benched = p.benched[c.id];
+      const benched = p.benched[c.id] || p.fresh?.[c.id];
       if (benched) {
         const hp = document.createElement('span');
         hp.className = 'card-hpnow';
@@ -799,7 +850,7 @@ function pickAbility(side, { extras = null, canHeal = false } = {}) {
     };
     renderDeck();
     box.innerHTML = '';
-    setPrompt(game.mode === 'boss' || game.mode === 'duo' ? `${u.char.name}: escolha um poder` : game.mode === 'cpu' ? 'Escolha um poder' : `${p.name}: escolha um poder`);
+    setPrompt(game.mode === 'boss' || game.mode === 'duo' ? `${u.char.name}: escolha um poder` : p.isMe ? 'Escolha um poder' : `${p.name}: escolha um poder`);
     u.char.abilities.forEach((a, i) => {
       const b = document.createElement('button');
       b.className = `ability${a.ult ? ' is-ult' : ''}`;
@@ -814,8 +865,10 @@ function pickAbility(side, { extras = null, canHeal = false } = {}) {
         <kbd class="ability-key">${i + 1}</kbd>`;
       const fullHp = a.kind === 'heal' && u.hp >= u.maxHp && !canHeal;
       const maxed = a.kind === 'buff' && u.buffs >= a.max;
-      b.disabled = cost > p.energy || (fullHp && !(a.cleanse && ailing(u))) || maxed;
-      if (cost > p.energy) b.title = `Precisa de ${cost}✦ de energia`;
+      const barred = !allowed(side, a);
+      b.disabled = cost > p.energy || (fullHp && !(a.cleanse && ailing(u))) || maxed || barred;
+      if (barred) b.title = 'Regra da luta: só golpe supremo';
+      else if (cost > p.energy) b.title = `Precisa de ${cost}✦ de energia`;
       else if (maxed) b.title = 'Já está no máximo';
       else if (b.disabled) b.title = 'A vida já está cheia';
       b.addEventListener('pointerenter', () => { if (!b.disabled) sfx('hover'); });
@@ -888,6 +941,19 @@ function pickAbility(side, { extras = null, canHeal = false } = {}) {
       resolve({ swap: true });
     });
     box.append(sw);
+    if (game.box) {
+      const b = optionButton({ tag: 'Caixa misteriosa', name: '🎁 Quebrar a caixa', cost: 'turno', desc: 'Pode ter cura, energia, escudo, cartas… ou uma bomba. Conta como golpe grátis (+1✦).', cls: 'is-box', color: '#b18cff' });
+      b.addEventListener('click', () => {
+        if (!choose) return;
+        choose = null;
+        sfx('click');
+        box.innerHTML = '';
+        setPrompt('');
+        resolve({ box: true });
+      });
+      box.append(b);
+    }
+    if (game.hack?.shuffle) scrambleButtons(box);
     choose = i => { const b = box.querySelectorAll('.ability:not([hidden])')[i]; if (b && !b.disabled) b.click(); };
   });
 }
@@ -910,19 +976,22 @@ function optionButton({ tag, name, desc, cost, disabled, title, cls = '', color 
 
 addEventListener('keydown', e => {
   const n = Number(e.key);
-  if (choose && n >= 1 && n <= 9) choose(n - 1);
+  if (choose && n >= 1 && n <= 9 && !e.target.matches?.('input')) choose(n - 1);
 });
 
 /* ---------------------------------------------------------------- regras */
 
-function makeUnit(c, items = []) {
-  const mods = aggregateMods(items);
+/* `tune`: ajuste de um lado só (bênçãos da Torre, inimigo mais forte): { mods, hp }. */
+function makeUnit(c, items = [], tune = null) {
+  const mods = aggregateMods(items), mad = game.mod || {};
   if (c.passive) addMods(mods, c.passive.mods);
-  const hp = c.hp + (mods.hp || 0);
+  addMods(mods, mad.mods);
+  addMods(mods, tune?.mods);
+  const hp = Math.max(10, Math.round((c.hp + (mods.hp || 0)) * (mad.hp ?? 1) * (tune?.hp ?? 1)));
   return {
     char: c, items, mods, hp, maxHp: hp, atk: c.atk + (mods.atk || 0), def: c.def + (mods.def || 0),
     stun: 0, burn: 0, burnDmg: 0, shield: 0, cauterized: 0, swapPenalty: 0, firstStrike: !!mods.firstStrike, lifeUsed: false,
-    size: 1, shrunk: 0, grown: 0, buffs: 0,
+    size: mad.size ?? 1, shrunk: 0, grown: 0, buffs: 0,
     evade: 0, rage: 0, poison: null, doom: null, history: [],
     frozen: 0, barrier: mods.barrier || 0, boost: null, again: false, streak: 0, airbagUsed: false, bracing: 0,
     squad: null, dealt: 0, healed: 0,
@@ -1096,15 +1165,16 @@ function deal(deck, n = 1) {
 function myDeck() {
   if (game.mode === 'duo') return duo.myDeck();
   if (!game.players) return null;
-  if (game.mode === 'pvp') return game.players[game.turn ?? 0].deck;
-  return game.players[game.mySide ?? 0].deck;
+  if (game.mode === 'boss') return game.players[0].deck;
+  const here = p => p && !p.isCPU && !p.isRemote; // alguém neste PC joga por ele
+  const me = game.players.find(p => p.isMe) || [game.players[game.turn ?? 0], ...game.players].find(here);
+  return me?.deck ?? null;
 }
 
 let deckPick = null; // resolve a escolha quando clicam num power-up
 
 function powerCardHTML(card) {
-  return `<span class="pu-icon">${card.icon}</span><b class="pu-name">${card.name}</b>
-    <span class="pu-info"><em>${CARD_KINDS[card.kind].name} · ${RARITY[card.rarity].name}</em>${card.desc}</span>`;
+  return `${powerCard(card)}<span class="pu-info">${powerCard(card)}</span>`; // miniatura na mão e a carta grande ao lado
 }
 
 function renderDeck() {
@@ -1134,7 +1204,15 @@ function renderDeck() {
     b.setAttribute('aria-disabled', String(!open));
     b.innerHTML = powerCardHTML(card);
     b.addEventListener('pointerenter', () => sfx('hover'));
-    b.addEventListener('click', () => { if (open && deckPick) deckPick(i); else sfx('denied'); });
+    b.addEventListener('click', e => {
+      // no toque não existe passar o mouse: o 1º toque mostra a carta, o 2º joga
+      if (e.pointerType === 'touch' && !b.classList.contains('is-peek')) {
+        for (const o of list.children) o.classList.toggle('is-peek', o === b);
+        sfx('hover');
+        return;
+      }
+      if (open && deckPick) deckPick(i); else sfx('denied');
+    });
     list.append(b);
   });
 }
@@ -1142,9 +1220,9 @@ function renderDeck() {
 /* Mostra a carta jogada no meio da tela, para todo mundo ler. */
 async function showPowerCard(card, who, side) {
   const el = document.createElement('div');
-  el.className = `pu pu-reveal is-${card.rarity}${side ? ' from-right' : ''}`;
+  el.className = `pu-reveal is-${card.rarity}${side ? ' from-right' : ''}`;
   el.style.setProperty('--k', CARD_KINDS[card.kind].color);
-  el.innerHTML = `${powerCardHTML(card)}<small class="pu-who">${who}</small>`;
+  el.innerHTML = `${powerCard(card)}<small class="pu-who">${who} jogou</small>`;
   document.body.append(el);
   sfx(card.rarity === 'lendaria' || card.rarity === 'epica' ? 'summon' : 'card');
   await wait(card.rarity === 'lendaria' ? 1300 : 950);
@@ -1313,6 +1391,13 @@ async function revenge(side, u, run) {
   await wait(500); check(run);
 }
 
+/* Regra "só golpe supremo": o resto dos ataques só vale quando nenhum supremo dá. */
+function allowed(side, a) {
+  if (!game.mod?.onlyUlt || a.kind !== 'attack' || a.ult) return true;
+  const p = game.players[side];
+  return a.cost === 0 && !p.unit.char.abilities.some(x => x.ult && costOf(p.unit, x) <= p.energy);
+}
+
 const costOf = (u, a) => (!a.cost ? 0 : Math.max(1, a.cost - (u.mods.discount || 0) - (game.event?.discount || 0)));
 
 const hunting = (att, def) => att.char.hunts?.element === def.char.element;
@@ -1328,8 +1413,9 @@ function elementMult(att, def) {
 }
 
 function baseElementMult(att, def) {
-  const bonus = att.mods.elemBonus || 0;
-  if (BEATS[att.char.element] === def.char.element) return RULES.elementMult + bonus;
+  const bonus = att.mods.elemBonus || 0, mad = game.mod;
+  if (mad?.noElem) return 1;
+  if (BEATS[att.char.element] === def.char.element) return (mad?.elemMult ?? RULES.elementMult) + bonus;
   if (BEATS[def.char.element] === att.char.element && !bonus) return 1 / RULES.elementMult;
   return 1;
 }
@@ -1351,6 +1437,8 @@ function damage(att, def, ability, { shielded = false, random = true } = {}) {
   if (game.focusBonus) mult *= 1 + game.focusBonus; // 2x2: o time bateu no mesmo alvo
   if (game.event?.dmg) mult *= 1 + game.event.dmg;
   if (game.overtime) mult *= 1 + game.overtime;
+  if (game.mod?.dmg) mult *= 1 + game.mod.dmg;
+  if (game.mod?.elem) mult *= game.mod.elem[att.char.element] ?? 1;
   if (ability.cost === 0) mult *= 1 + (m.basic || 0);
   if (ability.ult) mult *= 1 + (m.ult || 0);
   if (def.hp / def.maxHp < .35) mult *= 1 + (m.execute || 0);
@@ -1399,7 +1487,7 @@ function hurtUnit(side, unit, amount) {
 
 function healUnit(side, unit, amount) {
   if (unit.cauterized > 0) { arena.popText(side, 'Cauterizado! 🔥', 'warn'); return 0; }
-  const h = Math.min(Math.round(amount * (game.event?.heal ?? 1)), unit.maxHp - unit.hp);
+  const h = Math.min(Math.round(amount * (game.event?.heal ?? 1) * (game.mod?.heal ?? 1)), unit.maxHp - unit.hp);
   if (h > 0) { unit.hp += h; arena.popText(side, `+${h}`, 'heal'); }
   return h;
 }
@@ -1409,6 +1497,14 @@ function check(run) { if (run !== game.run) throw ABORT; }
 /* Mostra "esperando o amigo…" enquanto a jogada dele não chega. */
 function showWaiting(text) { $('#waiting-text').textContent = text; $('#waiting').hidden = false; }
 function hideWaiting() { $('#waiting').hidden = true; }
+/* Manda a jogada (se esta luta é online) e espera a do outro lado. */
+function tell(p, msg) { if (p.live) net.send(p.as == null ? msg : { ...msg, as: p.as }); }
+async function hear(t, p) {
+  const orphan = () => p.seat != null && modes.orphan(p.seat) && net.find(t, p.seat) < 0;
+  const msg = orphan() ? null : await net.expect(t, p.seat ?? null);
+  if (!msg) Object.assign(p, { isRemote: false, isCPU: true, live: true, as: p.seat }); // caiu: o anfitrião joga por ele
+  return msg;
+}
 async function fromFriend(t, text, run) {
   showWaiting(text);
   try { return await net.expect(t); } finally { if (run === game.run) hideWaiting(); }
@@ -1446,9 +1542,52 @@ function beginBattle(mode, { seed = null, ...extra } = {}) {
   return run;
 }
 
+/* Roda uma luta de X1 inteira e devolve o lado que venceu. Cada lado:
+   { name, team, loadout, outfit, cards, deal, energy, tune, hpPct, title,
+     isMe, isCPU, isRemote, live, seat, as }.
+   live: as jogadas deste lado são enviadas pela rede (as: em nome de quem). */
+async function fight(run, { theme: themeId, sides, mod = null, intro, timed = false, post = true }) {
+  const theme = game.theme = arena.setTheme(themeId);
+  Object.assign(game, { turn: null, turnCount: 0, over: false, mod, timed, box: false, met: new Set(), finalBlow: null });
+  game.players = sides.map(x => ({
+    name: x.name, title: x.title ?? null, isMe: !!x.isMe, isCPU: !!x.isCPU || (AUTO && !x.isRemote), isRemote: !!x.isRemote, live: !!x.live, seat: x.seat ?? null, as: x.as ?? null,
+    team: [...x.team], hand: [...x.team], size: x.team.length, loadout: x.loadout, outfit: x.outfit || {}, tune: x.tune || null,
+    unit: null, benched: {}, fresh: {}, energy: Math.min(RULES.maxEnergy, (mod?.start ?? RULES.startEnergy) + (x.energy || 0)), defeated: 0, pendingShield: false, deck: newDeck(),
+  }));
+  game.mySide = Math.max(0, game.players.findIndex(p => p.isMe));
+  game.players.forEach((p, i) => {
+    p.deck.cards.push(...(sides[i].cards || []));
+    deal(p.deck, (sides[i].deal ?? CARD_RULES.start) + (mod?.deal || 0));
+    for (const [id, pct] of Object.entries(sides[i].hpPct || {})) {
+      if (!p.hand.includes(id)) continue;
+      const u = p.fresh[id] = makeUnit(charOf(p, id), p.loadout[id], p.tune);
+      u.hp = Math.max(1, Math.round(u.maxHp * pct));
+    }
+  });
+  track.begin();
+  document.querySelectorAll('.screen').forEach(x => { x.hidden = true; });
+  $('#hud').hidden = false;
+  $('#log').innerHTML = '';
+  $('#spectator').hidden = !game.spectator;
+  clearBottom();
+  buildPanel(0); buildPanel(1);
+  $('#mods').innerHTML = (mod?.rules || []).map(x => `<span title="${x.desc}">${x.icon} ${x.name}</span>`).join('');
+  renderHUD();
+  for (const x of mod?.rules || []) log(`${x.icon} <b>${x.name}</b>: ${x.desc}.`);
+
+  banner(intro[0], intro[1] || theme.name);
+  speak(intro[0]);
+  await wait(1200); check(run);
+  await summonFor(0, run);
+  await summonFor(1, run);
+  const winner = await battleLoop(run);
+  await finishFight(winner, run, post);
+  return winner;
+}
+
 async function startGame(mode, online = null) {
   const me = online?.mySide ?? 0;
-  const run = beginBattle(mode, { seed: online?.seed, mySide: me, friend: online?.friend });
+  const run = beginBattle(mode, { seed: online?.seed, friend: online?.friend });
 
   try {
     // arena: no online quem decide é o anfitrião (vem na mensagem de início)
@@ -1457,63 +1596,40 @@ async function startGame(mode, online = null) {
     if (!arenaId || arenaId === 'random' || !THEMES.some(t => t.id === arenaId)) {
       arenaId = THEMES[Math.floor(rng() * THEMES.length)].id; // sorteada (no online, mesma semente)
     }
-    const theme = game.theme = arena.setTheme(arenaId);
-    const names = mode === 'cpu' ? ['Você', 'CPU']
-      : mode === 'online' ? (me === 0 ? ['Você', online.friend] : [online.friend, 'Você'])
-        : ['Jogador 1', 'Jogador 2'];
-    const teams = [];
-    const loadouts = [];
-    const sleeves = [[], []];
+    arena.setTheme(arenaId);
+    const sides = [];
     if (mode === 'online') {
-      const other = 1 - me;
-      teams[me] = await pickTeam(`Escolha ${teamSize} cartas`, `X1 contra ${online.friend} · monte seu time`);
+      const other = 1 - me, vs = `X1 contra ${online.friend}`;
+      net.send({ t: 'hello', title: myTitle() });
+      const team = await pickTeam(`Escolha ${teamSize} cartas`, `${vs} · monte seu time`);
       check(run);
-      net.send({ t: 'team', ids: teams[me] });
-      teams[other] = validTeam((await fromFriend('team', `${online.friend} está montando o time…`, run)).ids);
+      net.send({ t: 'team', ids: team });
+      const theirTeam = validTeam((await fromFriend('team', `${online.friend} está montando o time…`, run)).ids);
       check(run);
-      loadouts[me] = await equipTeam(teams[me], `X1 contra ${online.friend}`, 'duelo-itens-p1');
+      const loadout = await equipTeam(team, vs, 'duelo-itens-p1');
       check(run);
-      sleeves[me] = takeSleeve();
-      net.send({ t: 'equip', loadout: loadouts[me], cards: sleeves[me] });
+      const cards = takeSleeve(), outfit = outfits(team);
+      net.send({ t: 'equip', loadout, cards, outfit });
       const theirs = await fromFriend('equip', `${online.friend} está equipando os itens…`, run);
-      loadouts[other] = validLoadout(teams[other], theirs.loadout);
-      sleeves[other] = validSleeve(theirs.cards);
       check(run);
+      sides[me] = { name: 'Você', isMe: true, live: true, team, loadout, outfit, cards, title: myTitle() };
+      sides[other] = { name: online.friend, isRemote: true, team: theirTeam, loadout: validLoadout(theirTeam, theirs.loadout), outfit: validOutfits(theirTeam, theirs.outfit), cards: validSleeve(theirs.cards), title: friendTitle };
     } else {
-      teams[0] = await pickTeam(`Escolha ${teamSize} cartas`, mode === 'cpu' ? 'Monte seu time' : 'Jogador 1 · monte seu time');
+      const cpu = mode === 'cpu';
+      const team = await pickTeam(`Escolha ${teamSize} cartas`, cpu ? 'Monte seu time' : 'Jogador 1 · monte seu time', { custom: true });
       check(run);
-      teams[1] = mode === 'cpu' ? cpuTeam() : await pickTeam(`Escolha ${teamSize} cartas`, 'Jogador 2 · monte seu time');
+      const team2 = cpu ? cpuTeam() : await pickTeam(`Escolha ${teamSize} cartas`, 'Jogador 2 · monte seu time', { custom: true });
       check(run);
-      loadouts[0] = await equipTeam(teams[0], mode === 'cpu' ? 'Seu time' : 'Jogador 1', 'duelo-itens-p1');
+      const loadout = await equipTeam(team, cpu ? 'Seu time' : 'Jogador 1', 'duelo-itens-p1');
       check(run);
-      sleeves[0] = takeSleeve();
-      loadouts[1] = mode === 'cpu'
-        ? Object.fromEntries(teams[1].map(id => [id, randomLoadout()]))
-        : await equipTeam(teams[1], 'Jogador 2', 'duelo-itens-p2');
+      sides[0] = { name: cpu ? 'Você' : 'Jogador 1', isMe: cpu, team, loadout, outfit: outfits(team), cards: takeSleeve() };
+      const loadout2 = cpu ? Object.fromEntries(team2.map(id => [id, randomLoadout()])) : await equipTeam(team2, 'Jogador 2', 'duelo-itens-p2');
       check(run);
-      if (mode === 'pvp') sleeves[1] = takeSleeve();
+      sides[1] = { name: cpu ? 'CPU' : 'Jogador 2', isCPU: cpu, team: team2, loadout: loadout2, outfit: cpu ? {} : outfits(team2), cards: cpu ? [] : takeSleeve() };
     }
-
-    Object.assign(game, {
-      turn: null, turnCount: 0, over: false,
-      players: [0, 1].map(i => ({
-        name: names[i], isCPU: mode === 'cpu' && i === 1, isRemote: mode === 'online' && i !== me,
-        hand: teams[i], loadout: loadouts[i], unit: null, benched: {}, energy: RULES.startEnergy, defeated: 0, pendingShield: false, deck: newDeck(),
-      })),
-    });
-    game.players.forEach((p, i) => { p.deck.cards.push(...sleeves[i]); deal(p.deck, CARD_RULES.start); });
     spendSleeve();
-    $('#hud').hidden = false;
-    $('#log').innerHTML = '';
-    clearBottom();
-    buildPanel(0); buildPanel(1);
-    renderHUD();
-
-    banner('Duelo!', `${theme.name} · ${mode === 'cpu' ? 'Você contra a CPU' : mode === 'online' ? `Você contra ${online.friend}` : 'Jogador 1 contra Jogador 2'}`);
-    await wait(1200); check(run);
-    await summonFor(0, run);
-    await summonFor(1, run);
-    await battleLoop(run);
+    const winner = await fight(run, { theme: arenaId, sides, intro: ['Duelo!', `${game.theme?.name || ''} ${sides[0].name} contra ${sides[1].name}`.trim()], post: mode !== 'online' || me === 0 });
+    await duelEnd(winner, run);
   } catch (err) {
     if (err === ABORT || run !== game.run) return;
     console.error(err);
@@ -1530,32 +1646,34 @@ async function summonFor(side, run, forced = null) {
       rect = card.getBoundingClientRect();
       card.closest('.card-slot').style.visibility = 'hidden';
     } else {
-      card = makeCard(byId(id), p.loadout[id]);
+      card = makeCard(charOf(p, id), p.loadout[id]);
       const w = Math.min(190, innerWidth * .3);
       rect = { left: innerWidth / 2 - w / 2, top: -w * 1.6, width: w, height: w * 88 / 63 };
     }
   } else if (p.isCPU || p.isRemote) {
+    setPrompt(`${p.name === 'CPU' ? 'A CPU' : p.name} está escolhendo uma carta…`);
+    if (p.isRemote) {
+      const msg = await hear('card', p);
+      check(run);
+      id = msg?.id;
+      if (msg && !p.hand.includes(id)) throw new Error('Carta inválida recebida do amigo.');
+    }
     if (p.isCPU) {
-      setPrompt('A CPU está escolhendo…');
       id = cpuPickCard(side);
       await wait(700); check(run);
-    } else {
-      setPrompt(`${p.name} está escolhendo uma carta…`);
-      id = (await net.expect('card')).id;
-      check(run);
-      if (!p.hand.includes(id)) throw new Error('Carta inválida recebida do amigo.');
+      tell(p, { t: 'card', id });
     }
-    card = makeCard(byId(id), p.loadout[id]);
+    card = makeCard(charOf(p, id), p.loadout[id]);
     const w = Math.min(190, innerWidth * .3);
     rect = { left: innerWidth / 2 - w / 2, top: -w * 1.6, width: w, height: w * 88 / 63 };
   } else {
-    ({ id, card } = await pickCard(side));
+    ({ id, card } = await inTime(pickCard(side)));
     check(run);
-    if (game.mode === 'online') net.send({ t: 'card', id });
+    tell(p, { t: 'card', id });
     rect = card.getBoundingClientRect();
     card.closest('.card-slot').style.visibility = 'hidden';
   }
-  const c = byId(id);
+  const c = charOf(p, id);
   p.hand = p.hand.filter(x => x !== id);
   const flying = flyCard(card, side, rect);
   await wait(250);
@@ -1566,7 +1684,8 @@ async function summonFor(side, run, forced = null) {
   // quem volta do banco mantém a vida; a bateria só vale na primeira entrada
   const returning = p.benched[id];
   delete p.benched[id];
-  const u = p.unit = returning || makeUnit(c, p.loadout[id]);
+  const u = p.unit = returning || p.fresh[id] || makeUnit(c, p.loadout[id], p.tune);
+  delete p.fresh[id];
   if (!returning && u.mods.energyOnSummon) p.energy = Math.min(RULES.maxEnergy, p.energy + u.mods.energyOnSummon);
   renderHUD();
   await arena.summon(side, c); check(run);
@@ -1581,16 +1700,91 @@ async function summonFor(side, run, forced = null) {
     renderHUD();
   }
   await wait(500); check(run);
+  await meet(side, run);
 }
+
+/* Cartas com história se provocam na primeira vez que se encontram na luta. */
+async function meet(side, run) {
+  const me = game.players[side].unit, foe = game.players[1 - side].unit;
+  if (!me || !foe || !game.met) return;
+  const talk = rivalry(baseId(me.char), baseId(foe.char));
+  if (!talk || game.met.has(talk.id)) return;
+  game.met.add(talk.id);
+  for (const [who, text] of talk.lines) {
+    const at = who === baseId(me.char) ? side : 1 - side;
+    log(`<b>${game.players[at].unit.char.name}:</b> “${text}”`);
+    speak(text, { pitch: at ? .6 : 1 });
+    arena.speech(at, text, 1900);
+    await wait(1950); check(run);
+  }
+}
+
+const BOX_EVERY = 4; // rodadas
 
 async function battleLoop(run) {
   let side = 0;
   for (;;) {
+    if (side === 0 && game.turnCount && game.turnCount % (BOX_EVERY * 2) === 0) await dropBox(run);
     await takeTurn(side, run); check(run);
-    const over = await resolveDeaths(run);
-    if (over) return;
+    const winner = await resolveDeaths(run);
+    if (winner != null) return winner;
     side = 1 - side;
   }
+}
+
+/* ---- caixa misteriosa */
+
+async function dropBox(run) {
+  if (game.box) return;
+  game.box = true;
+  banner('🎁 Caixa misteriosa!', 'Quem quebrar, leva');
+  log('🎁 Caiu uma <b>caixa misteriosa</b> no meio da arena.');
+  await arena.dropBox(); check(run);
+}
+
+/* [chance, ícone, texto, efeito]; a soma das chances é 1. */
+const BOX_LOOT = [
+  [.18, '❤️', 'Cura total!', (side, u) => { if (!healUnit(side, u, u.maxHp)) u.barrier += 25; }],
+  [.22, '⚡', '+4✦ de energia', (side, u) => { const p = game.players[side]; p.energy = Math.min(RULES.maxEnergy, p.energy + 4); }],
+  [.2, '🛡️', 'Escudo gigante', (side, u) => { u.shield = 2; u.barrier += 30; arena.fighters[side]?.setShield(true); }],
+  [.15, '💪', 'Próximo golpe +60%', (side, u) => { u.boost = { ...u.boost, dmg: (u.boost?.dmg || 0) + .6 }; }],
+  [.1, '🃏', 'Duas cartas', side => deal(game.players[side].deck, 2)],
+  [.15, '💣', 'BOMBA!', (side, u) => {
+    const dealt = hurtUnit(side, u, Math.min(30, u.hp + u.barrier - 1)); // machuca, mas não derruba
+    arena.popText(side, `-${dealt}`, 'crit');
+    arena.hurt(side, 1.8);
+  }, true],
+];
+async function openBox(side, run) {
+  const p = game.players[side], u = p.unit;
+  game.box = false;
+  let x = rng();
+  const [, icon, text, effect, bad] = BOX_LOOT.find(l => (x -= l[0]) < 0) || BOX_LOOT[0];
+  p.energy = Math.min(RULES.maxEnergy, p.energy + RULES.basicRefund);
+  log(`<b>${u.char.name}</b> foi quebrar a caixa misteriosa…`);
+  await arena.breakBox(side, icon, bad, () => {
+    if (run !== game.run) return;
+    arena.popText(side, text, bad ? 'crit mega' : 'super');
+    effect(side, u);
+    renderHUD();
+  });
+  check(run);
+  track.group('boxes');
+  if (bad) { track.group('bombs'); if (isMine(side)) track.mine('bombsMe'); narrate('bomba'); }
+  log(`${icon} Dentro da caixa: <b>${text}</b>`);
+  renderHUD();
+  await wait(700); check(run);
+}
+
+/* Este lado é de quem está neste navegador? (para estatísticas) */
+const isMine = side => (game.mode === 'boss' ? side === 0 : game.mode === 'duo' ? side === game.mySide : !!game.players[side].isMe);
+
+/* Torneio online: 60 s por escolha; estourou, vai a primeira opção. */
+async function inTime(promise) {
+  if (!game.timed) return promise;
+  let id = 0;
+  const first = setTimeout(() => { toast('Tempo esgotado: escolhi por você'); id = setInterval(() => choose?.(0), 400); choose?.(0); }, 60000);
+  try { return await promise; } finally { clearTimeout(first); clearInterval(id); }
 }
 
 async function takeTurn(side, run) {
@@ -1599,9 +1793,9 @@ async function takeTurn(side, run) {
   const f = arena.fighters[side];
   game.turn = side;
   game.turnCount++;
-  p.energy = Math.min(RULES.maxEnergy, p.energy + RULES.energyPerTurn + (u.mods.energyPerTurn || 0));
+  p.energy = Math.min(RULES.maxEnergy, p.energy + RULES.energyPerTurn + (u.mods.energyPerTurn || 0) + (game.mod?.perTurn || 0));
   p.deck.played = 0;
-  deal(p.deck, 1);
+  deal(p.deck, 1 + (game.mod?.cards || 0));
   renderHUD();
   sfx('turn');
   await wait(450); check(run);
@@ -1621,49 +1815,58 @@ async function chooseAndAct(side, run) {
   let ability;
   if (p.isRemote) {
     setPrompt(`${p.name} está escolhendo um poder…`);
-    let msg = await net.expect('ability');
+    let msg = await hear('ability', p);
     check(run);
-    while (msg.card != null) {
+    while (msg?.card != null) {
       await playPowerCard(side, p.deck, msg.card, run);
-      msg = await net.expect('ability');
+      msg = await hear('ability', p);
       check(run);
     }
     setPrompt('');
-    if (msg.swap) {
-      if (!p.hand.includes(msg.swap)) throw new Error('Troca inválida recebida do amigo.');
-      await swapUnit(side, msg.swap, null, run);
-      return 'swapped';
+    if (msg) {
+      if (msg.swap) {
+        if (!p.hand.includes(msg.swap)) throw new Error('Troca inválida recebida do amigo.');
+        await swapUnit(side, msg.swap, null, run);
+        return 'swapped';
+      }
+      if (msg.box) {
+        if (!game.box) throw new Error('Não tem caixa em campo.');
+        await openBox(side, run);
+        return 'acted';
+      }
+      ability = msg.combo ? availableCombos(side).find(c => c.id === msg.combo) : u.char.abilities[msg.i];
+      if (!ability) throw new Error('Poder inválido recebido do amigo.');
     }
-    ability = msg.combo ? availableCombos(side).find(c => c.id === msg.combo) : u.char.abilities[msg.i];
-    if (!ability) throw new Error('Poder inválido recebido do amigo.');
-  } else if (p.isCPU) {
-    setPrompt('A CPU está pensando…');
+  }
+  if (p.isCPU) {
+    setPrompt(p.name === 'CPU' ? 'A CPU está pensando…' : `${p.name} está pensando…`);
     await wait(rand(700, 1100)); check(run);
     setPrompt('');
     const swapTo = cpuSwapChoice(side);
-    if (swapTo) { await swapUnit(side, swapTo, null, run); return 'swapped'; }
-    for (let i; (i = cpuCard(p.deck, u, game.players[1 - side].unit, p.energy)) >= 0;) await playPowerCard(side, p.deck, i, run);
+    if (swapTo) { tell(p, { t: 'ability', swap: swapTo }); await swapUnit(side, swapTo, null, run); return 'swapped'; }
+    for (let i; (i = cpuCard(p.deck, u, game.players[1 - side].unit, p.energy)) >= 0;) { tell(p, { t: 'ability', card: i }); await playPowerCard(side, p.deck, i, run); }
+    if (game.box && Math.random() < .45) { tell(p, { t: 'ability', box: true }); await openBox(side, run); return 'acted'; }
     ability = cpuChoose(side);
-  } else {
+    tell(p, ability.duo ? { t: 'ability', combo: ability.id } : { t: 'ability', i: u.char.abilities.indexOf(ability) });
+  } else if (!ability) {
     for (;;) {
-      const choice = await pickAbility(side);
+      const choice = await inTime(pickAbility(side));
       check(run);
       if (choice.card != null) {
-        if (game.mode === 'online') net.send({ t: 'ability', card: choice.card });
+        tell(p, { t: 'ability', card: choice.card });
         await playPowerCard(side, p.deck, choice.card, run);
         continue;
       }
+      if (choice.box) { tell(p, { t: 'ability', box: true }); await openBox(side, run); return 'acted'; }
       if (!choice.swap) { ability = choice; break; }
-      const picked = await pickCard(side, { cancelable: true });
+      const picked = await inTime(pickCard(side, { cancelable: true }));
       check(run);
       if (!picked) continue; // voltou: escolhe de novo
-      if (game.mode === 'online') net.send({ t: 'ability', swap: picked.id });
+      tell(p, { t: 'ability', swap: picked.id });
       await swapUnit(side, picked.id, picked.card, run);
       return 'swapped';
     }
-    if (game.mode === 'online') {
-      net.send(ability.duo ? { t: 'ability', combo: ability.id } : { t: 'ability', i: u.char.abilities.indexOf(ability) });
-    }
+    tell(p, ability.duo ? { t: 'ability', combo: ability.id } : { t: 'ability', i: u.char.abilities.indexOf(ability) });
   }
   await act(side, ability, run);
 }
@@ -1855,6 +2058,9 @@ async function actGamble(side, a, run) {
   await wait(650); check(run);
 }
 
+/* Quem está por trás deste lado, para o recorde do Hall. */
+const ownerName = side => (game.mode === 'duo' ? game.players[side].name : isMine(side) ? savedName() || 'Você' : game.players[side].name);
+
 /* Executa um poder. `ally` (2x2): a cura ou o escudo vai para esse aliado.
    `free`: não mexe na energia (Quebradeira Geral). */
 async function act(side, a, run, { ally = null, free = false } = {}) {
@@ -1874,6 +2080,8 @@ async function act(side, a, run, { ally = null, free = false } = {}) {
   if (a.effect?.type === 'backfire' && rng() < a.effect.chance * (u.mods.status ? .5 : 1)) {
     targetSide = side;
     banner('Deu ruim!', 'O deploy quebrou produção');
+    narrate('golcontra');
+    if (a.id === 'deploy') { track.group('deploySelf'); if (isMine(side)) track.mine('deployMe'); }
     log(`O <b>${a.name}</b> voltou contra <b>${u.char.name}</b>!`);
     await wait(900); check(run);
   }
@@ -1885,6 +2093,7 @@ async function act(side, a, run, { ally = null, free = false } = {}) {
   let landed = false;
   let totalDealt = 0;
   let shattered = false;
+  let shouted = false;
   const self = ally && u.squad.find(e => e.unit === u); // para devolver o foco depois
 
   await arena.play(ally ? { ...a, on: ally.fighter } : a, side, targetSide, i => {
@@ -1919,7 +2128,10 @@ async function act(side, a, run, { ally = null, free = false } = {}) {
     } else {
       if (target.hp <= 0) return;
       if (evaded) {
-        if (i === 0) swingPast(targetSide, target);
+        if (i === 0) {
+          swingPast(targetSide, target);
+          if (a.ult) { narrate('vacuo'); if (isMine(targetSide)) track.mine('vacuo'); }
+        }
         return;
       }
       const r = damage(u, target, a, { shielded });
@@ -1934,8 +2146,12 @@ async function act(side, a, run, { ally = null, free = false } = {}) {
         arena.popText(targetSide, 'Quebrou o gelo! ❄️', 'super');
         thaw(targetSide, target);
       }
+      const extra = r.dmg - target.hp - target.barrier; // quanto passou da vida
       const dealt = hurtUnit(targetSide, target, r.dmg);
       totalDealt += dealt;
+      track.hit(r.dmg, u.char, a, target.char, ownerName(side));
+      if (target.hp <= 0 && extra >= 60 && targetSide !== side) { shouted = game.overkill = true; narrate('overkill'); track.group('overkill'); if (isMine(side)) track.mine('overkillMe'); }
+      else if (r.dmg >= 70 && !shouted && target.hp > 0) { shouted = true; narrate('lapada'); }
       if (targetSide !== side) u.dealt += dealt;
       landed = true;
       const last = i === hits - 1;
@@ -2120,7 +2336,7 @@ async function resolveDeaths(run) {
       p.unit = null;
       renderHUD();
       await arena.transform(side, next); check(run);
-      p.unit = makeUnit(next, p.loadout[next.id]);
+      p.unit = makeUnit(next, p.loadout[next.id], p.tune);
       arena.popText(side, 'Fase 2!', 'crit');
       log(`<b>${next.name}</b> voltou corrompido, com ${p.unit.hp} de vida.`);
       renderHUD();
@@ -2129,6 +2345,11 @@ async function resolveDeaths(run) {
     await revenge(side, u, run);
     p.unit = null;
     p.defeated++;
+    const foe = game.players[1 - side];
+    track.card(u.char, 'f');
+    if (foe.unit) track.card(foe.unit.char, 'ko');
+    if (p.defeated >= 2 && !foe.defeated) p.cornered = true;
+    if (!game.firstFall) { game.firstFall = true; if (!game.overkill && p.hand.length) narrate('primeiro'); }
     log(`<b>${u.char.name}</b> foi derrotado!`);
     if (u.mods.legacy) {
       p.energy = Math.min(RULES.maxEnergy, p.energy + 4);
@@ -2139,39 +2360,94 @@ async function resolveDeaths(run) {
     renderHUD();
     await arena.kill(side); check(run);
     if (p.hand.length === 0) {
-      await gameOver(1 - side, run);
-      return true;
+      return 1 - side;
     }
     await wait(500); check(run);
     await summonFor(side, run);
   }
-  return false;
+  return null;
 }
 
-async function gameOver(winner, run) {
+/* Última cena da luta: replay, frases, estatísticas e comemoração. */
+async function finishFight(winner, run, post) {
   game.over = true;
   game.turn = null;
   rematch = { me: false, peer: false }; // antes do baú: o amigo pode pedir revanche enquanto abro o meu
   clearBottom();
   renderHUD();
-  const w = game.players[winner];
+  const w = game.players[winner], l = game.players[1 - winner];
+  for (const id of w.team) track.card(byId(id), 'w');
+  for (const id of l.team) track.card(byId(id), 'l');
+  if (w.isMe && !w.defeated) track.mine('sweep');
+  if (w.isMe && w.team.some(id => byId(id).custom)) track.mine('custom');
+  const me = game.players.find(p => p.isMe);
+  celebrateTitles(track.finish({ me: me ? { name: savedName() || 'Jogador', won: me === w } : null, post }));
   const fb = game.finalBlow;
   if (fb && fb.side === winner && arena.fighters[winner]) {
     await replayFinalBlow(fb, run);
     check(run);
   }
-  const youLost = (game.mode === 'cpu' && w.isCPU) || (game.mode === 'online' && w.isRemote);
-  if (youLost) sfx('lose');
+  if (me && me !== w) sfx('lose');
+  if (!w.defeated && w.size > 1) narrate('varreu');
+  else if (w.cornered) narrate('virada');
+  else if (w.unit.hp / w.unit.maxHp <= .1) narrate('sufoco');
   await arena.celebrate(winner); check(run);
   await wait(400); check(run);
+}
+
+/* Vida que sobrou em cada carta do lado (fração), para a Torre. */
+function survivors(side) {
+  const p = game.players[side];
+  return Object.fromEntries([p.unit, ...Object.values(p.benched), ...Object.values(p.fresh)].filter(u => u && u.hp > 0).map(u => [baseId(u.char), u.hp / u.maxHp]));
+}
+
+/* Fim do X1 comum (CPU, online, mesmo PC). */
+async function duelEnd(winner, run) {
+  const w = game.players[winner], me = game.players.find(p => p.isMe), youLost = !!me && me !== w;
   await endScreen({
     won: !youLost,
     eyebrow: youLost ? (game.mode === 'online' ? `${w.name} levou essa` : 'A CPU levou essa') : 'Fim de jogo',
-    title: game.mode !== 'pvp' ? (youLost ? 'Derrota' : 'Vitória!') : `${w.name} venceu!`,
+    title: me ? (youLost ? 'Derrota' : 'Vitória!') : `${w.name} venceu!`,
     sub: `${w.unit.char.name} foi o último de pé, com ${w.unit.hp} de vida.`,
     again: 'Revanche',
     chest: youLost ? 'derrota' : 'vitoria',
   }, run);
+}
+
+let endInfo = null; // legenda da foto
+
+/* Variante nova: mostra a carta vestida e já oferece usar. */
+function showSkin(skin) {
+  if (AUTO) return Promise.resolve();
+  const el = $('#skin-pop');
+  el.style.setProperty('--c', skin.color);
+  const card = makeCard(skinned(byId(skin.char), skin.id));
+  $('#skin-card').replaceChildren(card);
+  $('#skin-name').textContent = skin.name;
+  el.hidden = false;
+  sfx('reveal', 4);
+  arena.flash(skin.color, .5, 600);
+  return new Promise(resolve => {
+    const done = on => { if (on) wear(skin.char, skin.id); sfx('card'); el.hidden = true; resolve(); };
+    $('#skin-wear').onclick = () => done(true);
+    $('#skin-keep').onclick = () => done(false);
+    $('#skin-wear').focus({ preventScroll: true });
+  });
+}
+
+/* Aviso de título liberado (em fila). */
+let titleQueue = Promise.resolve();
+function celebrateTitles(list) {
+  for (const t of list) {
+    titleQueue = titleQueue.then(async () => {
+      const el = $('#title-pop');
+      el.innerHTML = `<span>${t.icon}</span><div><small>Título liberado</small><b>${t.name}</b></div>`;
+      el.hidden = false;
+      sfx('reveal', 3);
+      await new Promise(r => setTimeout(r, 3200));
+      el.hidden = true;
+    });
+  }
 }
 
 /* Resultado: primeiro o baú, depois a tela de fim. As cartas entram na coleção
@@ -2183,15 +2459,21 @@ async function endScreen({ won, eyebrow, title, sub, again, chest }, run) {
   addCards(loot.cards.map(c => c.id));
   $('#hud').hidden = true;
   await wait(500); check(run);
-  await openChest(arena, loot, owned);
+  await quiet(); check(run);
+  if (!AUTO) await openChest(arena, loot, owned);
   check(run);
+  const skin = rollSkin(TIERS.indexOf(loot.tier));
+  if (skin) { celebrateTitles(award('skins')); await showSkin(skin); check(run); }
   $('#end-eyebrow').textContent = eyebrow;
   $('#end-title').textContent = title;
   $('#end-title').classList.toggle('lose', !won);
   $('#end-sub').textContent = rematch.peer ? `${sub} ${online.friend} quer revanche!` : sub;
   $('#end-loot').hidden = false;
   $('#end-loot').innerHTML = `<small style="color:${loot.tier.color}">${loot.tier.name}</small>${loot.cards.map(c => `<span class="is-${c.rarity}" title="${c.desc}">${c.icon} ${c.name}</span>`).join('')}`;
+  if (skin) $('#end-loot').insertAdjacentHTML('beforeend', `<span class="is-skin" style="--c:${skin.color}">${skin.icon} ${skin.name}</span>`);
+  endInfo = { caption: title, sub: `${sub.split('. ')[0].replace(/\.$/, '')} · ${new Date().toLocaleDateString('pt-BR')}`, file: new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-') };
   $('#btn-rematch').disabled = false;
+  $('#btn-photo').textContent = won ? '📸 Foto da vitória' : '📸 Modo foto';
   $('#btn-rematch').textContent = again;
   $('#screen-end').hidden = false;
 }
@@ -2249,22 +2531,23 @@ async function startBoss(bossId) {
     check(run);
     if (!arenaId || arenaId === 'random' || !THEMES.some(t => t.id === arenaId)) arenaId = THEMES[Math.floor(rng() * THEMES.length)].id;
     const theme = arena.setTheme(arenaId);
-    const team = await pickTeam(`Escolha ${teamSize} cartas`, `Batalha de Boss contra ${bossChar.name} · a 1ª carta é o tanque`, { roles: SQUAD_ROLES });
+    const team = await pickTeam(`Escolha ${teamSize} cartas`, `Batalha de Boss contra ${bossChar.name} · a 1ª carta é o tanque`, { roles: SQUAD_ROLES, custom: true });
     check(run);
     const loadout = await equipTeam(team, 'Seu esquadrão', 'duelo-itens-p1');
     check(run);
-    const sleeve = takeSleeve();
+    const sleeve = takeSleeve(), outfit = outfits(team);
+    track.begin();
 
     const boss = makeUnit(bossChar);
     Object.assign(game, {
       turn: null, turnCount: 0, over: false, boss, bossCharge: 0, bossSpecials: 0, banners: 0, active: null,
       squad: team.map(id => {
-        const unit = makeUnit(byId(id), loadout[id]);
+        const unit = makeUnit(skinned(byId(id), outfit[id]), loadout[id]);
         unit.energy = Math.min(RULES.maxEnergy, RULES.startEnergy + (unit.mods.energyOnSummon || 0));
         return { unit, fighter: null, dead: false };
       }),
       players: [
-        { name: 'Você', hand: [], loadout, unit: null, benched: {}, energy: 0, defeated: 0, deck: newDeck() },
+        { name: 'Você', isMe: true, outfit, hand: [], loadout, unit: null, benched: {}, energy: 0, defeated: 0, deck: newDeck() },
         { name: bossChar.name, isCPU: true, hand: [], loadout: {}, unit: boss, benched: {}, energy: 0, defeated: 0 },
       ],
     });
@@ -2296,10 +2579,13 @@ async function startBoss(bossId) {
     await wait(1300); check(run);
 
     while (!game.over) {
+      if (game.turnCount && game.turnCount % BOX_EVERY === 0) await dropBox(run);
       await squadTurn(run); check(run);
       if (game.over) break;
+      if (bossChar.hacks) { await bugPopups(run); check(run); }
       await bossTurn(run); check(run);
       await bossDeaths(run); check(run);
+      if (bossChar.hacks && !game.over) bugHack();
     }
   } catch (err) {
     if (err === ABORT || run !== game.run) return;
@@ -2334,7 +2620,7 @@ async function squadTurn(run) {
           ability = await pickAbility(0);
           check(run);
         }
-        await act(0, ability, run);
+        if (ability.box) await openBox(0, run); else await act(0, ability, run);
         check(run);
         if (!extraAction(0, n)) break;
         await wait(650); check(run);
@@ -2345,6 +2631,45 @@ async function squadTurn(run) {
     await bossDeaths(run); check(run);
     if (game.over) return;
   }
+}
+
+/* ---- O Bug do Sistema mexe na tela */
+
+/* Depois da vez dele: a próxima rodada do time vem com a interface estragada. */
+function bugHack() {
+  const n = game.hacks = (game.hacks || 0) + 1;
+  const list = game.enraged ? ['shuffle', n % 2 ? 'invert' : 'glitch'] : [['shuffle', 'glitch', 'shuffle', 'invert'][(n - 1) % 4]];
+  game.hack = { shuffle: list.includes('shuffle') };
+  screenHack(list.find(x => x !== 'shuffle') || null);
+  const text = [game.hack.shuffle && 'Botões embaralhados', list.includes('invert') && 'Cores invertidas', list.includes('glitch') && 'Imagem falhando'].filter(Boolean).join(' + ');
+  banner('Sua tela foi invadida!', text);
+  log(`🖥️ <b>${game.boss.char.name}</b> mexeu na interface: ${text.toLowerCase()}.`);
+  sfx('osError');
+}
+
+/* Antes da vez dele: janelas para fechar a tempo. */
+async function bugPopups(run) {
+  game.hack = null;
+  screenHack(null);
+  if (game.turnCount % 2 && !game.enraged) return;
+  const n = Math.min(8, 3 + Math.floor(game.turnCount / 3) + (game.enraged ? 2 : 0));
+  setPrompt('Feche as janelas antes que o chefe aja!');
+  const left = await popupAttack(n, AUTO ? 2 : 4 + n * .7);
+  check(run);
+  setPrompt('');
+  if (!left) { arena.popText(1, 'Todas fechadas!', 'info'); log('Você fechou todas as janelas a tempo.'); return; }
+  for (let i = 0; i < left; i++) {
+    const alive = aliveSquad(), e = alive[Math.floor(rng() * alive.length)];
+    focus(e);
+    const dealt = hurtUnit(0, e.unit, Math.min(7, e.unit.hp + e.unit.barrier - 1));
+    if (dealt) arena.popText(0, `-${dealt} 🪟`, 'warn');
+  }
+  sfx('shatter');
+  arena.shake(.6);
+  log(`${left} ${left > 1 ? 'janelas sobraram' : 'janela sobrou'}: cada uma tirou 7 de vida.`);
+  focus(aliveSquad()[0]);
+  renderHUD();
+  await wait(700); check(run);
 }
 
 function bossChoose() {
@@ -2434,6 +2759,7 @@ async function bossAoE(a, run) {
   log(`<b>${boss.char.name}</b> usou <b>${a.name}</b>.`);
   if (a.ult) { await cutin(1, boss, a); check(run); }
   else arena.popText(1, a.name, 'info');
+  if (a.vfx === 'systemCrash') crashScreen();
   const targets = aliveSquad();
   const evaded = targets.map(e => e.unit.evade > 0);
   const shielded = targets.map((e, i) => e.unit.shield > 0 && !evaded[i]);
@@ -2444,7 +2770,7 @@ async function bossAoE(a, run) {
     const e = targets[i], u = e.unit;
     if (u.hp <= 0) return;
     focus(e);
-    if (evaded[i]) { if (!h) swingPast(0, u); return; }
+    if (evaded[i]) { if (!h) { swingPast(0, u); if (a.ult) { narrate('vacuo'); track.mine('vacuo'); } } return; }
     const r = damage(boss, u, a, { shielded: shielded[i] });
     if (r.dodged) { sfx('whoosh'); arena.popText(0, 'Esquivou! 👟', 'info'); return; }
     thaw(0, u);
@@ -2515,6 +2841,7 @@ async function bossDeaths(run) {
     }
     await revenge(0, u, run);
     e.dead = true;
+    track.card(u.char, 'f');
     log(`<b>${u.char.name}</b> foi derrotado!`);
     banner(`${u.char.name} caiu!`, 'K.O.');
     renderHUD();
@@ -2543,7 +2870,8 @@ async function bossDeaths(run) {
     game.enraged = true;
     boss.atk += rage.atk;
     game.bossEvery = rage.specialEvery;
-    banner('O VAZIO DESPERTA', `${boss.char.name} ficou mais forte`);
+    banner(rage.title, `${boss.char.name} ${rage.desc}`);
+    arena.fighters[1]?.bugAngry();
     log(`<b>${boss.char.name}</b> despertou: +${rage.atk} de ATK e especiais a cada ${rage.specialEvery} turnos.`);
     await arena.playAwaken(arena.fighters[1]); check(run);
     renderHUD();
@@ -2560,6 +2888,12 @@ async function bossOver(won, run) {
   renderHUD();
   const boss = game.boss;
   arena.removePrinter(1);
+  game.hack = null;
+  screenHack(null);
+  for (const e of game.squad) track.card(e.unit.char, won ? 'w' : 'l');
+  if (won) { track.mine(`boss-${boss.char.id}`); if (!game.squad.some(e => e.dead)) { track.mine('sweep'); narrate('varreu'); } }
+  if (won && game.squad.some(e => e.unit.char.custom)) track.mine('custom');
+  celebrateTitles(track.finish({ me: { name: savedName() || 'Jogador', won } }));
   if (won) {
     log(`<b>${boss.char.name}</b> foi derrotado!`);
     banner(`${boss.char.name} caiu!`, 'Vitória do time');
@@ -2704,7 +3038,7 @@ $('#replay-skip').addEventListener('click', () => { replaySkip = true; setTimeSc
 function cpuPickCard(side) {
   const p = game.players[side];
   const foe = game.players[1 - side].unit;
-  const cards = p.hand.map(byId);
+  const cards = p.hand.map(id => byId(id));
   if (foe) {
     const strong = cards.find(c => c.hunts?.element === foe.char.element) || cards.find(c => BEATS[c.element] === foe.char.element);
     if (strong && Math.random() < .75) return strong.id;
@@ -2723,7 +3057,7 @@ function cpuSwapChoice(side) {
   const weak = BEATS[foe.char.element] === u.char.element || hunting(foe, u);
   const low = u.hp / u.maxHp < .3;
   if (!(weak && Math.random() < .35) && !(low && Math.random() < .25)) return null;
-  const options = p.hand.map(byId).filter(c => (p.benched[c.id]?.hp ?? c.hp) > u.hp);
+  const options = p.hand.map(id => byId(id)).filter(c => (p.benched[c.id]?.hp ?? p.fresh[c.id]?.hp ?? c.hp) > u.hp);
   const best = options.find(c => c.hunts?.element === foe.char.element || BEATS[c.element] === foe.char.element)
     || options.find(c => BEATS[foe.char.element] !== c.element && !(foe.char.hunts?.element === c.element));
   return best?.id || null;
@@ -2734,7 +3068,7 @@ function cpuChoose(side) {
   const u = p.unit;
   const foe = game.players[1 - side].unit;
   const all = [...u.char.abilities, ...availableCombos(side)];
-  const usable = all.filter(a => costOf(u, a) <= p.energy && !(a.kind === 'heal' && (u.hp >= u.maxHp || u.cauterized)) && !(a.kind === 'buff' && u.buffs >= a.max));
+  const usable = all.filter(a => allowed(side, a) && costOf(u, a) <= p.energy && !(a.kind === 'heal' && (u.hp >= u.maxHp || u.cauterized)) && !(a.kind === 'buff' && u.buffs >= a.max));
   const hpPct = u.hp / u.maxHp;
 
   const heal = usable.find(a => a.kind === 'heal');
@@ -2746,14 +3080,14 @@ function cpuChoose(side) {
   if (shield && !(shield.evade ? u.evade : u.shield) && hpPct < .75 && Math.random() < .4) return shield;
 
   const attacks = usable.filter(a => a.kind === 'attack');
-  const basic = attacks.find(a => a.cost === 0) || attacks[0];
+  const basic = attacks.find(a => a.cost === 0) || attacks[0] || all[0];
   const biggest = all.filter(a => a.kind === 'attack').sort((x, y) => y.cost - x.cost)[0];
   // às vezes guarda energia para o golpe supremo
   const bigCost = biggest ? costOf(u, biggest) : 0;
   if (biggest && p.energy < bigCost && p.energy + RULES.energyPerTurn >= bigCost && Math.random() < .35) return basic;
 
   const scored = attacks.map(a => ({ a, score: attackScore(u, foe, a, game.players[1 - side].energy) })).sort((x, y) => y.score - x.score);
-  if (!scored.length) return all[0];
+  if (!scored.length) return usable[0] || all[0];
   if (scored.length > 1 && Math.random() < .2) return scored[1].a;
   return scored[0].a;
 }
@@ -2789,6 +3123,7 @@ $('[data-boss]').addEventListener('click', async () => {
 });
 $('#boss-back').addEventListener('click', () => { sfx('click'); showMenu(); });
 $('#btn-rematch').addEventListener('click', () => {
+  if (game.replay) { game.replay(); return; }
   if (game.mode === 'boss') { startBoss(game.bossId); return; }
   if (game.mode === 'duo') { duo.backToRoom(); return; }
   if (game.mode !== 'online') { startGame(game.mode); return; }
@@ -2803,6 +3138,22 @@ $('#quit').addEventListener('click', () => { sfx('click'); showMenu(); });
 $('#team-back').addEventListener('click', () => { sfx('click'); showMenu(); });
 $('#arena-back').addEventListener('click', () => { sfx('click'); showMenu(); });
 $('#equip-back').addEventListener('click', () => { sfx('click'); showMenu(); });
+
+$('#open-hall').addEventListener('click', () => { unlockAudio(); sfx('click'); $('#screen-title').hidden = true; $('#screen-hall').hidden = false; showHall(() => sfx('click')); });
+$('#open-creator').addEventListener('click', () => { unlockAudio(); sfx('click'); clearTimeout(demoTimer); game.run++; creator.open(); });
+$('[data-tower]').addEventListener('click', () => { unlockAudio(); modes.startTower(); });
+$('[data-draft]').addEventListener('click', () => { unlockAudio(); sfx('click'); modes.startDraft(); });
+$('[data-cup]').addEventListener('click', () => { unlockAudio(); sfx('click'); $('#screen-title').hidden = true; $('#screen-cup-mode').hidden = false; });
+$('#cup-online').addEventListener('click', () => { sfx('click'); $('#screen-cup-mode').hidden = true; showOnline('', 'cup'); });
+$('#cup-local').addEventListener('click', () => { sfx('click'); modes.setupLocal(); });
+document.querySelectorAll('[data-menu]').forEach(b => b.addEventListener('click', () => { sfx('click'); showMenu(); }));
+$('#btn-photo').addEventListener('click', () => {
+  sfx('click');
+  const f = [...arena.fighters, ...arena.squad].find(x => x && !x.dead && x.root.parent);
+  $('#screen-end').hidden = true;
+  const back = () => { if (game.over) $('#screen-end').hidden = false; };
+  if (f) photo.open(f, endInfo, back); else { back(); toast('Ninguém ficou de pé para a foto'); }
+});
 
 $('#open-album').addEventListener('click', () => { unlockAudio(); sfx('click'); showAlbum(); });
 $('#album-back').addEventListener('click', () => { sfx('click'); showMenu(); });
@@ -2828,9 +3179,9 @@ let wanted = 'x1'; // tipo de sala que o botão Criar faz
 
 function showOnline(code = '', mode = 'x1') {
   wanted = mode;
-  $('#online-eyebrow').textContent = mode === 'duo' ? '2x2 online' : code ? 'Online' : 'X1 online';
-  $('#online-title').textContent = mode === 'duo' ? 'Jogar em dupla' : 'Jogar com um amigo';
-  $('#online-create-text').textContent = mode === 'duo' ? 'Até 4 pessoas, 2 cartas cada. Faltou gente? Entra bot.' : 'Você hospeda e manda o link pro amigo.';
+  $('#online-eyebrow').textContent = { duo: '2x2 online', cup: 'Torneio online' }[mode] || (code ? 'Online' : 'X1 online');
+  $('#online-title').textContent = { duo: 'Jogar em dupla', cup: 'Torneio do grupo' }[mode] || 'Jogar com um amigo';
+  $('#online-create-text').textContent = { duo: 'Até 4 pessoas, 2 cartas cada. Faltou gente? Entra bot.', cup: 'Até 8 pessoas na chave. Quem espera assiste às lutas ao vivo.' }[mode] || 'Você hospeda e manda o link pro amigo.';
   $('#duo-lobby').hidden = true;
   $('#online-status').hidden = false;
   unlockAudio();
@@ -2921,9 +3272,15 @@ net.on('rematch', () => {
   if (!$('#screen-end').hidden && !rematch.me) $('#end-sub').textContent = `${online.friend} quer revanche!`;
   maybeRematch();
 });
+let friendTitle = null; // título do Hall que o amigo escolheu
+net.on('hello', ({ title }) => {
+  friendTitle = titleName(title) ? title : null;
+  const p = game.players?.find(x => x.isRemote);
+  if (p && game.mode === 'online') { p.title = friendTitle; renderHUD(); }
+});
 net.on('error', ({ message }) => onlineError(message));
 net.on('peer-left', () => {
-  if (duo.inRoom()) { showMenu(); banner('O anfitrião saiu', 'Sala 2x2 encerrada'); return; }
+  if (duo.inRoom() || modes.inRoom()) { showMenu(); banner('O anfitrião saiu', 'Sala encerrada'); return; }
   if (game.mode === 'online') {
     showMenu();
     banner(`${online.friend || 'Seu amigo'} saiu`, 'X1 encerrado');
@@ -2932,7 +3289,7 @@ net.on('peer-left', () => {
   }
 });
 net.on('disconnected', () => {
-  if (duo.inRoom()) { showMenu(); banner('Conexão perdida', '2x2 encerrado'); return; }
+  if (duo.inRoom() || modes.inRoom()) { showMenu(); banner('Conexão perdida', 'Sala encerrada'); return; }
   if (game.mode === 'online') { showMenu(); banner('Conexão perdida', 'X1 encerrado'); }
 });
 $('[data-online]').addEventListener('click', () => { sfx('click'); showOnline(); });
@@ -2950,8 +3307,69 @@ const duo = createDuo({
   pickTeam, equipTeam, sleeve: takeSleeve, spendSleeve,
   makeUnit, focusOn, upkeep, act, extraAction, revenge, healUnit, freezeUnit, ailing, damage, costOf, availableCombos, attackScore,
   newDeck, deal, playPowerCard, cpuCard, renderDeck,
+  openBox, dropBox, track, celebrateTitles, savedName, narrate, charOf,
   pickAbility, optionButton, clearBottom, setPrompt, setChoose: fn => { choose = fn; }, setBar, statusHTML,
 });
+
+const modes = createModes({
+  get game() { return game; },
+  $, arena, net, check, ABORT, PLAYABLE, toast,
+  auto: () => AUTO,
+  beginBattle, fight, endScreen, survivors, celebrateTitles, leaveBattle, showMenu, showWaiting, hideWaiting, shareBase,
+  renderRoomArenas: () => { online.arena ??= savedArena(); renderRoomArenas(); },
+  roomArena: () => online.arena,
+  pickTeam, equipTeam, sleeve: takeSleeve, spendSleeve, validSleeve, makeCard,
+});
+const creator = createCreator({ arena, toast, onClose: showMenu, makeCard });
+const photo = createPhoto(arena, toast);
+
+/* ---------------------------------------------------------------- emotes */
+
+$('#emotes').innerHTML = EMOTES.map(e => `<button type="button" data-emote="${e.id}" title="${e.name}" aria-label="${e.name}">${e.icon}</button>`).join('');
+let emoteWait = 0;
+$('#emotes').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+  if (performance.now() < emoteWait || game.over || !game.players) return;
+  emoteWait = performance.now() + 2600;
+  $('#emotes').classList.add('is-wait');
+  setTimeout(() => $('#emotes').classList.remove('is-wait'), 2600);
+  const id = b.dataset.emote;
+  if (game.mode === 'online' || game.mode === 'duo' || (game.mode === 'cup' && modes.inRoom())) net.send({ t: 'emote', id });
+  if (game.mode === 'duo') { duo.emote(null, id); return; }
+  if (game.spectator) { cheer(null, id); return; }
+  const me = game.players.findIndex(p => p.isMe);
+  const side = me >= 0 ? me : !game.players[game.turn ?? 0]?.isCPU ? game.turn ?? 0 : 1 - game.turn;
+  arena.fighters[side]?.emote(id);
+  // a CPU às vezes responde
+  const foe = game.players[1 - side];
+  if (foe?.isCPU && !foe.live && Math.random() < .55) setTimeout(() => arena.fighters[1 - side]?.emote(EMOTES[Math.floor(Math.random() * EMOTES.length)].id), 1300);
+}));
+/* Torcida: quem assiste manda o emote flutuando do lado da tela. */
+function cheer(name, id) {
+  const e = emoteById(id);
+  if (!e) return;
+  const el = document.createElement('div');
+  el.className = 'cheer';
+  el.style.left = `${8 + Math.random() * 84}%`;
+  el.innerHTML = `<span>${e.icon}</span><small></small>`;
+  el.querySelector('small').textContent = name || 'Você';
+  $('#fx-layer').append(el);
+  sfx('boing');
+  setTimeout(() => el.remove(), 2600);
+}
+net.on('emote', ({ id, seat }) => {
+  if (!emoteById(id) || !game.players) return;
+  if (game.mode === 'duo') { duo.emote(seat, id); return; }
+  if (game.mode === 'online') { arena.fighters[1 - game.mySide]?.emote(id); return; }
+  if (game.mode !== 'cup') return;
+  const side = game.players.findIndex(p => p.seat === seat);
+  if (side >= 0) arena.fighters[side]?.emote(id); else cheer(modes.seatName(seat), id);
+});
+
+const voice = $('#voice');
+const syncVoice = () => { voice.setAttribute('aria-pressed', String(isVoiceOn())); voice.title = isVoiceOn() ? 'Narrador ligado' : 'Ligar o narrador'; };
+voice.hidden = !canSpeak;
+voice.addEventListener('click', () => { unlockAudio(); setVoice(!isVoiceOn()); syncVoice(); toast(isVoiceOn() ? 'Narrador ligado' : 'Narrador desligado'); speak('Narrador na área!'); });
+syncVoice();
 
 const mute = $('#mute');
 const syncMute = () => {
@@ -2962,7 +3380,7 @@ mute.addEventListener('click', () => { unlockAudio(); setMuted(!isMuted()); sync
 syncMute();
 
 // ?debug expõe a arena no console para testar poderes isolados
-if (new URLSearchParams(location.search).has('debug')) window.duelo = { arena, CHARACTERS, autoplay: new URLSearchParams(location.search).has('autoplay'), get game() { return game; } };
+if (new URLSearchParams(location.search).has('debug')) window.duelo = { arena, CHARACTERS, autoplay: AUTO, modes, duo, creator, photo, narrate, get game() { return game; } };
 
 /* ---------------------------------------------------------------- qualidade gráfica */
 
@@ -3039,6 +3457,10 @@ const TIPS = [
   'Dica: apareceu ⏳? Troque de carta ou se limpe antes de zerar.',
   'Dica: o gancho do Sargento Tussy desvia até de golpe supremo.',
   'Dica: a Entidade ATM rouba energia com o Fechamento de Mês.',
+  'Dica: a cada 4 rodadas cai uma caixa misteriosa. Pode ser cura. Pode ser bomba.',
+  'Dica: na Torre a vida não volta inteira entre as lutas. Reveze as cartas.',
+  'Dica: baú bom traz roupa nova para os parças.',
+  'Dica: contra O Bug do Sistema, feche as janelas antes da vez dele.',
 ];
 
 async function boot() {

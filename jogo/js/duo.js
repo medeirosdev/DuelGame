@@ -16,6 +16,9 @@ import { tween, ease } from './util.js';
 import { byId, photoUrl, baseId, COMBOS, ELEMENTS, RULES } from './data.js';
 import { itemById, randomLoadout } from './items.js';
 import { CARD_RULES, cardById } from './cards.js';
+import { skinned, outfits, validOutfits } from './skins.js';
+import { emoteById } from './emotes.js';
+import { rivalry } from './rivals.js';
 import { sfx } from './sfx.js';
 
 export const DUO = {
@@ -124,13 +127,17 @@ export function createDuo(g) {
       b.onclick = () => { sfx('click'); net.raw({ type: 'seat', seat: Number(b.dataset.seat) }); };
     });
     const bots = room.seats.filter(x => x == null).length;
+    // o torneio usa os mesmos botões da sala: religa os daqui
+    $('#duo-shuffle').onclick = shuffleTeams;
+    $('#duo-shuffle').textContent = '🔀 Sortear times';
+    $('#duo-start').onclick = startRoom;
     $('#duo-start').hidden = $('#duo-shuffle').hidden = !isHost();
     $('#duo-start').textContent = bots ? `Começar com ${bots} ${bots > 1 ? 'bots' : 'bot'}` : 'Começar 2x2';
     $('#duo-wait').textContent = isHost() ? (bots ? 'Mande o link para completar a sala, ou comece já.' : 'Sala cheia. Bora!') : `Esperando ${esc(room.seats[room.host] || 'o anfitrião')} começar…`;
   }
 
-  $('#duo-shuffle').onclick = () => { sfx('card'); net.raw({ type: 'shuffle' }); };
-  $('#duo-start').onclick = () => {
+  const shuffleTeams = () => { sfx('card'); net.raw({ type: 'shuffle' }); };
+  const startRoom = () => {
     sfx('click');
     const pick = g.roomArena();
     const arenaId = pick && pick !== 'random' ? pick : THEMES[Math.floor(Math.random() * THEMES.length)].id;
@@ -166,7 +173,7 @@ export function createDuo(g) {
     if (ids.length !== DUO.perSeat) throw new Error('Time inválido.');
     const items = ids.map((_, i) => [...new Set((msg.items?.[i] || []).filter(x => itemById(x)))].slice(0, 6));
     const cards = (Array.isArray(msg.cards) ? msg.cards : []).filter(x => cardById(x)).slice(0, CARD_RULES.sleeve);
-    return { ids, items, cards };
+    return { ids, items, cards, outfit: validOutfits(ids, msg.outfit) };
   };
 
   /* Time de um bot: de preferência, quem faz combo com as cartas da dupla. */
@@ -201,7 +208,7 @@ export function createDuo(g) {
       $('#team-mate').hidden = true;
       const loadout = auto() ? Object.fromEntries(ids.map(id => [id, randomLoadout()])) : await g.equipTeam(ids, `2x2 · você e ${game.seats[mateSeat()].name}`, 'duelo-itens-p1');
       check(run);
-      ready[mySeat] = { ids, items: ids.map(id => loadout[id]), cards: g.sleeve() };
+      ready[mySeat] = { ids, items: ids.map(id => loadout[id]), cards: g.sleeve(), outfit: outfits(ids) };
       net.send({ t: 'ready', ...ready[mySeat] });
 
       // primeiro as pessoas; depois os bots, que combinam com a dupla
@@ -243,7 +250,7 @@ export function createDuo(g) {
     ready.forEach((r, seat) => r.ids.forEach((id, k) => {
       const uid = seat * 2 + k, side = seat >> 1;
       const e = { uid, seat, side, slot: uid % 4, fighter: null, dead: false, cover: null, unit: null };
-      setUnit(e, byId(id), r.items[k]);
+      setUnit(e, skinned(byId(id), r.outfit?.[id]), r.items[k]);
       e.unit.energy = Math.min(RULES.maxEnergy, DUO.startEnergy + (e.unit.mods.energyOnSummon || 0));
       game.entries[uid] = e;
       game.teams[side].push(e);
@@ -258,6 +265,7 @@ export function createDuo(g) {
     }));
     game.seats.forEach((s, i) => { s.deck.cards.push(...ready[i].cards); g.deal(s.deck, CARD_RULES.start); });
     g.spendSleeve();
+    g.track.begin();
 
     arena.wide = true;
     $('#hud').hidden = false;
@@ -283,6 +291,7 @@ export function createDuo(g) {
     }
     render();
     await wait(400); check(run);
+    await tease(run);
 
     for (;;) {
       await newRound(run);
@@ -293,6 +302,24 @@ export function createDuo(g) {
         if (e.dead) continue;
         await turn(e, run);
         if (game.over) return;
+      }
+    }
+  }
+
+  /* Uma provocação antes da luta, se alguma dupla de rivais caiu em times opostos. */
+  async function tease(run) {
+    for (const a of G().teams[0]) {
+      for (const b of G().teams[1]) {
+        const talk = rivalry(baseId(a.unit.char), baseId(b.unit.char));
+        if (!talk) continue;
+        g.focusOn(0, a); g.focusOn(1, b);
+        for (const [who, text] of talk.lines) {
+          const e = who === baseId(a.unit.char) ? a : b;
+          log(`<b>${e.unit.char.name}:</b> “${text}”`);
+          arena.speech(e.side, text, 1900);
+          await wait(1950); check(run);
+        }
+        return;
       }
     }
   }
@@ -316,6 +343,7 @@ export function createDuo(g) {
       log(`Prorrogação: todo dano está ${Math.round(game.overtime * 100)}% maior.`);
     }
     if (game.round === 1) return;
+    if (game.round % 4 === 1) await g.dropBox(run);
     const pool = EVENTS.filter(x => x.id !== game.lastEvent);
     const ev = pool[Math.floor(g.rng() * pool.length)];
     game.event = ev;
@@ -483,6 +511,11 @@ export function createDuo(g) {
       await everybody(e, enemy, run);
       return 'done';
     }
+    if (d.k === 'box') {
+      if (!game.box) invalid();
+      await g.openBox(side, run);
+      return 'done';
+    }
     // poder ou combo
     const a = d.k === 'combo' ? g.availableCombos(side).find(c => c.id === d.id) : u.char.abilities[d.i];
     if (!a || g.costOf(u, a) > u.energy) invalid();
@@ -597,6 +630,8 @@ export function createDuo(g) {
         }
         e.dead = true;
         e.cover = null;
+        g.track.card(u.char, 'f');
+        if (game.players[1 - side].unit) g.track.card(game.players[1 - side].unit.char, 'ko');
         log(`<b>${u.char.name}</b>, de ${seatOf(e).name}, foi derrotado!`);
         banner(`${u.char.name} caiu!`, 'K.O.');
         if (game.players[1 - side].unit) await g.revenge(side, u, run);
@@ -630,6 +665,11 @@ export function createDuo(g) {
     g.clearBottom();
     render();
     const won = winner === game.mySide;
+    for (const e of game.entries) g.track.card(e.unit.char, e.side === winner ? 'w' : 'l');
+    const clean = !game.teams[winner].some(e => e.dead);
+    if (won && clean) g.track.mine('sweep');
+    if (clean) g.narrate('varreu');
+    g.celebrateTitles(g.track.finish({ me: { name: g.savedName() || 'Jogador', won }, post: isHost() }));
     sfx(won ? 'win' : 'lose');
     await Promise.all(alive(winner).map(e => e.fighter.celebrate())); check(run);
     await wait(300); check(run);
@@ -667,6 +707,7 @@ export function createDuo(g) {
       return { k: 'card', i: ci, to: c.target === 'foe' ? weakest.uid : c.target === 'ally' && c.kind === 'cura' ? hurt.uid : e.uid };
     }
     if (game.sync[side] >= 100) return { k: 'all', to: weakest.uid };
+    if (game.box && Math.random() < .3) return { k: 'box' };
     const usable = u.char.abilities.map((a, i) => ({ a, i })).filter(({ a }) => g.costOf(u, a) <= u.energy);
     const heal = usable.find(({ a }) => a.kind === 'heal');
     if (heal && hurt.unit.hp / hurt.unit.maxHp < .5 && !hurt.unit.cauterized && Math.random() < .85) return { k: 'ab', i: heal.i, to: hurt.uid };
@@ -729,7 +770,8 @@ export function createDuo(g) {
         if (card.target === 'foe') d = await aim(foes, `${card.icon} ${card.name}: em quem?`, { k: 'card', i: c.card });
         else if (card.target === 'ally' && friends.length > 1) d = await aim(friends, `${card.icon} ${card.name}: para quem?`, { k: 'card', i: c.card });
         else d = { k: 'card', i: c.card, to: e.uid };
-      } else if (c.k === 'help') d = await help(e);
+      } else if (c.box) d = { k: 'box' };
+      else if (c.k === 'help') d = await help(e);
       else if (c.k === 'all') d = await aim(foes, 'Quebradeira Geral: em quem?', { k: 'all' });
       else {
         const base = c.duo ? { k: 'combo', id: c.id } : { k: 'ab', i: u.char.abilities.indexOf(c) };
@@ -964,8 +1006,17 @@ export function createDuo(g) {
     setTimeout(() => el.remove(), 3600);
   }
 
+  /* Emote: quem está agindo, ou a primeira carta de pé do jogador. `seat` null = eu. */
+  function emote(seat, id) {
+    const game = G(), from = seat ?? game.mySeat, x = emoteById(id);
+    if (!x || !game.teams || !game.seats[from]) return;
+    const list = alive(from >> 1).filter(e => e.seat === from && e.fighter);
+    const e = list.find(o => o === game.active) || list[0];
+    if (e) e.fighter.emote(id);
+  }
+
   return {
-    render, backToRoom, isHost,
+    render, backToRoom, isHost, emote,
     inRoom: () => !!room,
     leaveRoom: () => { room = null; busy = false; },
     /* Minhas cartas de power-up, também na vez dos outros. */

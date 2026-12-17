@@ -735,7 +735,7 @@ export const BOSSES = [
     hp: 950, atk: 21, def: 12,
     actions: 2,
     specialEvery: 3,
-    enrage: { below: .5, atk: 5, specialEvery: 2 },
+    enrage: { below: .5, atk: 5, specialEvery: 2, title: 'O VAZIO DESPERTA', desc: 'ficou mais forte' },
     passive: { name: 'Corpo do Vazio', desc: 'Age duas vezes por rodada, recebe 15% menos dano e resiste a atordoamento e Miguelagem. Abaixo de 50% de vida, o Vazio desperta: fica maior, mais forte e solta especiais com mais frequência.', mods: { reduction: .15 } },
     abilities: [
       { id: 'toque', name: 'Toque do Nada', kind: 'attack', target: 'one', weight: 3, power: 18, vfx: 'voidTendril',
@@ -770,9 +770,50 @@ export const BOSSES = [
         desc: 'Uma mão de pixels desce e apaga o mais fraco da existência. Dano triplo em quem está abaixo de 30% de vida.' },
     ],
   },
+  {
+    id: 'bug',
+    boss: true,
+    hero: true, // sem foto: o retrato sai do boneco 3D
+    name: 'O Bug do Sistema',
+    title: 'O ParçaOS possuído',
+    cardPos: '50% 30%',
+    element: 'chefe',
+    colors: { primary: '#3a1466', secondary: '#b18cff', accent: '#ff8a3d' },
+    look: { bug: true, scale: 1.3 },
+    difficulty: 4,
+    hp: 720, atk: 19, def: 10,
+    specialEvery: 3,
+    hacks: true,
+    enrage: { below: .45, atk: 4, specialEvery: 2, title: 'SEM BACKUP', desc: 'travou de vez' },
+    passive: { name: 'Invasor de Tela', desc: 'Mexe na sua interface: embaralha os botões, estraga as cores e abre janelas de erro. Janela que sobrar tira vida.', mods: {} },
+    abilities: [
+      { id: 'estilhaco', name: 'Estilhaço de Janela', kind: 'attack', target: 'one', weight: 3, power: 18, vfx: 'windowShards',
+        desc: 'Arremessa cinco janelas de erro no alvo.' },
+      { id: 'clique', name: 'Clique Duplo', kind: 'attack', target: 'one', weight: 2, power: 22, vfx: 'cursorSlam',
+        desc: 'Um cursor gigante clica duas vezes em cima do alvo.' },
+      { id: 'gato-net', name: 'Gato de Internet', kind: 'attack', target: 'support', weight: 2, power: 16, vfx: 'cableDrain',
+        effect: { type: 'leech', ratio: .7 },
+        desc: 'Liga um cabo no suporte mais fraco e recupera 70% do dano.' },
+      { id: 'chuva-aviso', name: 'Chuva de Aviso', kind: 'attack', target: 'all', weight: 2, power: 7, hits: 2, vfx: 'popupRain',
+        desc: 'Janelas de erro caem em todo o time, duas vezes.' },
+      { id: 'lag', name: 'Lag Geral', kind: 'attack', target: 'all', weight: 2, power: 8, vfx: 'lagWave',
+        effect: { type: 'stun', chance: .25 },
+        desc: 'O mundo trava e o dano chega todo de uma vez. 25% de chance de atordoar.' },
+    ],
+    specials: [
+      { id: 'pane', name: 'Pane Geral', kind: 'attack', target: 'all', power: 23, vfx: 'systemCrash', ult: true,
+        desc: 'A maior janela de erro do mundo tomba em cima do time.' },
+      { id: 'spam', name: 'Tempestade de Spam', kind: 'attack', target: 'all', power: 8, hits: 3, vfx: 'spamStorm', ult: true,
+        effect: { type: 'drainAll', amount: 2 },
+        desc: 'Um furacão de janelas acerta três vezes e leva 2✦ de cada um.' },
+    ],
+  },
 ];
 
-export const byId = id => CHARACTERS.find(c => c.id === id);
+const CUSTOM = new Map(); // cartas criadas pelo jogador (creator.js)
+export const setCustom = list => { CUSTOM.clear(); for (const c of list) CUSTOM.set(c.id, c); };
+export const customCards = () => [...CUSTOM.values()];
+export const byId = id => CHARACTERS.find(c => c.id === id) || CUSTOM.get(id);
 export const bossById = id => BOSSES.find(b => b.id === id);
 export const photoUrl = c => c.art || PHOTO_DIR + c.photo;
 

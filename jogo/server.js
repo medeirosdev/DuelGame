@@ -3,9 +3,10 @@
    Servidor do Duelo dos Parças (Node puro, sem dependências).
 
    - Serve o jogo (/jogo/) e as fotos (/Photos/).
-   - Cria salas de X1 (2 lugares) e de 2x2 (4 lugares) por WebSocket (/ws) e
+   - Cria salas de X1 (2 lugares), 2x2 (4) e torneio (8) por WebSocket (/ws) e
      repassa as jogadas entre os jogadores. Toda a lógica da luta roda no navegador de
      cada um, de forma determinística; o servidor só entrega mensagens.
+   - Guarda o Hall da Fama do grupo em hall.json (/api/hall).
    - Com --tunnel, abre um túnel do Cloudflare e mostra um link público
      para o amigo jogar de qualquer lugar.
 
@@ -24,7 +25,9 @@ import { fileURLToPath } from 'node:url';
 const PORT = Number(process.env.PORT || 8765);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SERVED = new Set(['jogo', 'Photos']); // só estas pastas ficam acessíveis
-const HIDDEN = new Set(['server.js']);
+const HIDDEN = new Set(['server.js', 'hall.json', 'hall.json.tmp']);
+const HALL_FILE = process.env.HALL_FILE || path.join(ROOT, 'jogo', 'hall.json');
+const SIZES = { duo: 4, cup: 8 }; // o resto é X1
 const MAX_MESSAGE = 256 * 1024;
 const MAX_ROOMS = 200;
 
@@ -51,6 +54,7 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify({ publicUrl, lan: lanUrls() }));
     return;
   }
+  if (url.pathname === '/api/hall') { hallApi(req, res); return; }
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405).end(); return; }
 
   let rel;
@@ -78,6 +82,81 @@ const server = http.createServer((req, res) => {
     });
   });
 });
+
+/* ---------------------------------------------------------------- Hall da Fama do grupo
+   Cada luta que termina manda um relatório pequeno. Nada do que chega é
+   confiável: só entram campos conhecidos, com tamanho e valor limitados. */
+
+const CARD_KEYS = ['w', 'l', 'ko', 'f'], COUNT_KEYS = ['deploySelf', 'boxes', 'bombs', 'overkill'];
+const MAX_REPORT = 8 * 1024, MAX_PLAYERS = 60, MAX_CARDS = 120;
+let hall = { cards: {}, n: {}, best: [], players: {} };
+try { hall = { ...hall, ...JSON.parse(fs.readFileSync(HALL_FILE, 'utf8')) }; } catch { /* primeira vez */ }
+const cleanText = (s, n) => (typeof s === 'string' ? s.replace(/[<>&"'\u0000-\u001f]/g, '').trim().slice(0, n) : '');
+const count = (v, max) => (Number.isFinite(v) ? Math.min(max, Math.max(0, Math.floor(v))) : 0);
+const isObject = x => !!x && typeof x === 'object' && !Array.isArray(x);
+
+function addReport(r) {
+  if (!isObject(r)) return false;
+  if (isObject(r.cards)) {
+    for (const [id, x] of Object.entries(r.cards).slice(0, 16)) {
+      if (!/^[a-z][a-z0-9-]{1,23}$/.test(id) || !isObject(x)) continue;
+      if (!Object.hasOwn(hall.cards, id)) { if (Object.keys(hall.cards).length >= MAX_CARDS) continue; hall.cards[id] = {}; }
+      for (const k of CARD_KEYS) if (x[k]) hall.cards[id][k] = (hall.cards[id][k] || 0) + count(x[k], 10);
+    }
+  }
+  if (isObject(r.n)) for (const k of COUNT_KEYS) if (r.n[k]) hall.n[k] = (hall.n[k] || 0) + count(r.n[k], 20);
+  if (isObject(r.best)) {
+    const b = { dmg: count(r.best.dmg, 999), who: cleanText(r.best.who, 24), move: cleanText(r.best.move, 40), foe: cleanText(r.best.foe, 24), by: cleanText(r.best.by, 20) };
+    if (b.dmg && b.who) hall.best = [...hall.best, b].sort((x, y) => y.dmg - x.dmg).slice(0, 10);
+  }
+  if (isObject(r.me)) {
+    const name = cleanText(r.me.name, 20);
+    if (name && name !== '__proto__' && (Object.hasOwn(hall.players, name) || Object.keys(hall.players).length < MAX_PLAYERS)) {
+      const p = Object.hasOwn(hall.players, name) ? hall.players[name] : { g: 0, w: 0 };
+      p.g++; if (r.me.won === true) p.w++;
+      hall.players[name] = p;
+    }
+  }
+  return true;
+}
+
+let hallTimer = null;
+function saveHall() { // junta as gravações e troca o arquivo de uma vez
+  hallTimer ??= setTimeout(() => {
+    hallTimer = null;
+    fs.writeFile(`${HALL_FILE}.tmp`, JSON.stringify(hall), err => {
+      if (err) { console.log(`  ⚠️  Não consegui gravar o Hall da Fama: ${err.message}`); return; }
+      fs.rename(`${HALL_FILE}.tmp`, HALL_FILE, () => {});
+    });
+  }, 1500);
+}
+
+const reportsBy = new Map(); // endereço → lutas no último minuto
+setInterval(() => reportsBy.clear(), 60000).unref();
+
+function hallApi(req, res) {
+  const json = (code, data) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); };
+  if (req.method === 'GET') {
+    json(200, { ...hall, players: Object.entries(hall.players).map(([name, p]) => ({ name, ...p })).sort((a, b) => b.w - a.w || a.g - b.g).slice(0, 12) });
+    return;
+  }
+  if (req.method !== 'POST') { res.writeHead(405).end(); return; }
+  // exigir JSON impede que outra página mande formulários para cá
+  if (!String(req.headers['content-type']).startsWith('application/json')) { json(415, {}); return; }
+  const ip = req.headers['cf-connecting-ip'] || req.socket.remoteAddress, n = (reportsBy.get(ip) || 0) + 1;
+  reportsBy.set(ip, n);
+  if (n > 20) { json(429, {}); return; }
+  let body = '', size = 0;
+  req.setEncoding('utf8');
+  req.on('data', chunk => { size += chunk.length; if (size > MAX_REPORT) { json(413, {}); req.destroy(); } else body += chunk; });
+  req.on('end', () => {
+    if (size > MAX_REPORT) return;
+    let ok = false;
+    try { ok = addReport(JSON.parse(body)); } catch { /* corpo inválido */ }
+    if (ok) saveHall();
+    json(ok ? 200 : 400, { ok });
+  });
+}
 
 /* ---------------------------------------------------------------- WebSocket mínimo */
 
@@ -145,11 +224,11 @@ class Peer {
       if (rooms.size >= MAX_ROOMS) { this.send({ type: 'error', message: 'Servidor cheio. Tente de novo daqui a pouco.' }); return; }
       this.leave();
       const code = newCode();
-      const size = msg.mode === 'duo' ? 4 : 2;
-      this.room = { code, size, host: this, members: Array(size).fill(null), started: false };
+      const mode = Object.hasOwn(SIZES, msg.mode) ? msg.mode : 'x1', size = SIZES[mode] || 2;
+      this.room = { code, mode, size, host: this, members: Array(size).fill(null), started: false };
       this.room.members[0] = this;
       rooms.set(code, this.room);
-      if (size === 4) this.syncRoom();
+      if (size > 2) this.syncRoom();
       else this.send({ type: 'created', code });
     } else if (msg.type === 'join') {
       const room = rooms.get(String(msg.code || '').toUpperCase().trim());
@@ -162,12 +241,12 @@ class Peer {
       const order = room.size === 4 && count(1) < count(0) ? [2, 3, 0, 1] : room.members.map((_, i) => i);
       room.members[order.find(i => !room.members[i])] = this;
       this.room = room;
-      if (room.size === 4) { this.syncRoom(); return; }
+      if (room.size > 2) { this.syncRoom(); return; }
       this.send({ type: 'joined', code: room.code, peer: room.host.name });
       room.host.send({ type: 'peer-joined', peer: this.name });
     } else if (msg.type === 'relay') {
       const from = this.seat();
-      for (const p of this.others()) p.send(this.room.size === 4 ? { type: 'relay', from, data: msg.data } : { type: 'relay', data: msg.data });
+      for (const p of this.others()) p.send(this.room.size > 2 ? { type: 'relay', from, data: msg.data } : { type: 'relay', data: msg.data });
     } else if (msg.type === 'seat') { // 2x2: mudar de lugar (só para um vazio)
       const room = this.room, to = Number(msg.seat);
       if (!room || room.size !== 4 || room.started || room.members[to] !== null) return;
@@ -180,14 +259,14 @@ class Peer {
       const m = room.members;
       for (let i = 3; i > 0; i--) { const j = randomInt(i + 1); [m[i], m[j]] = [m[j], m[i]]; }
       this.syncRoom();
-    } else if (msg.type === 'start' && this.room?.size === 4 && this.room.host === this && !this.room.started) {
-      // passa pelo servidor para os quatro receberem a mesma lista de lugares
+    } else if (msg.type === 'start' && this.room?.size > 2 && this.room.host === this && !this.room.started) {
+      // passa pelo servidor para todos receberem a mesma lista de lugares
       this.room.started = true;
       const seats = this.room.members.map(p => p?.name ?? null);
-      for (const p of this.room.members) p?.send({ type: 'duo-start', seats, data: msg.data });
+      for (const p of this.room.members) p?.send({ type: `${this.room.mode}-start`, seats, data: msg.data });
     } else if (msg.type === 'reopen' && this.room?.host === this) { // a luta acabou: volta para a sala
       this.room.started = false;
-      if (this.room.size === 4) this.syncRoom();
+      if (this.room.size > 2) this.syncRoom();
     } else if (msg.type === 'leave') {
       this.leave();
     }
@@ -196,11 +275,11 @@ class Peer {
   seat() { return this.room ? this.room.members.indexOf(this) : -1; }
   others() { return this.room ? this.room.members.filter(p => p && p !== this) : []; }
 
-  /* 2x2: conta para todo mundo quem está em qual lugar. */
+  /* 2x2 e torneio: conta para todo mundo quem está em qual lugar. */
   syncRoom() {
-    const { code, members, host, started } = this.room;
+    const { code, mode, members, host, started } = this.room;
     const seats = members.map(p => p?.name ?? null);
-    for (const [i, p] of members.entries()) p?.send({ type: 'room', code, seats, you: i, host: members.indexOf(host), started });
+    for (const [i, p] of members.entries()) p?.send({ type: mode === 'cup' ? 'cup-room' : 'room', code, seats, you: i, host: members.indexOf(host), started });
   }
 
   leave() {
@@ -213,8 +292,8 @@ class Peer {
     if (room.host === this) { // sem anfitrião não tem sala
       rooms.delete(room.code);
       for (const p of others) { p.room = null; p.send({ type: 'peer-left' }); }
-    } else if (room.size === 4) {
-      for (const p of others) p.send({ type: 'seat-left', seat, peer: this.name });
+    } else if (room.size > 2) {
+      for (const p of others) p.send({ type: room.mode === 'cup' ? 'cup-left' : 'seat-left', seat, peer: this.name });
       others[0]?.syncRoom();
     } else {
       for (const p of others) p.send({ type: 'peer-left' });

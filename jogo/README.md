@@ -16,6 +16,55 @@ npm run online     # também gera um link público para os amigos
 
 Abra <http://localhost:8765/jogo/>. Abrir o `index.html` direto do disco não funciona, porque o navegador bloqueia texturas vindas de `file://`.
 
+## Modos de jogo
+
+| Modo | Onde | Como é |
+| --- | --- | --- |
+| X1 | CPU, mesmo PC ou online | 3 cartas contra 3 |
+| 2x2 | Online | 8 cartas em campo, em duplas |
+| 🗼 Torre | Sozinho | 7 andares seguidos com o mesmo time. Entre um e outro o time recupera só 25% da vida e você escolhe 1 de 3 bênçãos. Chegar ao topo garante um baú Épico, Lendário ou Mítico |
+| 🎰 Draft caótico | CPU ou mesmo PC | O jogo mostra 3 cartas e você fica com 1, três vezes. Os itens e as 2 regras malucas da luta são sorteados |
+| 🏆 Torneio | Mesmo PC ou online | Mata-mata de 4 ou 8. Vaga vazia vira bot. No online, quem não está lutando assiste ao vivo em 3D e manda emotes da plateia |
+| ⚔️ Boss | Sozinho | As 3 cartas juntas contra um chefe |
+
+A cada 4 rodadas cai uma **caixa misteriosa** no meio da arena. Abrir gasta a ação: pode ser cura, energia, escudo ou uma bomba.
+Os golpes grandes deixam **cicatrizes** no chão (queimado, rachadura, cratera, vidro) que ficam até o fim da luta.
+
+## Extras
+
+- **Emotes:** 4 botões no canto esquerdo. O boneco faz a pose em 3D e, no online, o outro lado vê.
+- **Rivalidades:** certas duplas trocam provocações em balões quando se encontram. As falas ficam em `js/rivals.js`.
+- **Narração:** frases grandes nos momentos raros. O botão 🎙️ liga a voz em português do navegador.
+- **Variantes:** 16 visuais alternativos que saem dos baús. Mudam roupa, acessório e moldura, nunca os números. Escolha a sua na tela de itens.
+- **Modo foto:** na tela final, gire a câmera, escolha a pose, escreva a legenda e salve a imagem.
+- **Criar carta:** foto, elemento, boneco 3D e 4 poderes da biblioteca. Fica salva só no seu navegador e vale nas lutas que não são online.
+- **Hall da Fama:** vitórias, nocautes, tombos, maior dano e 16 títulos. O título escolhido aparece junto do seu nome no X1 e no torneio.
+  O placar do grupo fica em `jogo/hall.json`, no PC de quem roda o servidor (fora do git). Para zerar, pare o servidor e apague o arquivo.
+
+## 2x2 online
+
+Sala para até 4 pessoas (lugar vazio vira bot). Cada um escolhe 2 cartas e as 8 lutam ao mesmo tempo, 4 contra 4.
+A dupla se ajuda: curar e proteger aliados, passar energia, dar cobertura, levantar quem caiu, combos com as cartas
+do parceiro e a Quebradeira Geral quando a Sintonia enche. Se alguém cair da conexão, um bot assume o lugar.
+
+## Cartas de power-up e baús
+
+São 60 cartas (dano, cura, defesa, energia e truques), com ilustração própria e cinco raridades. Elas chegam ao acaso
+durante a luta, ficam no canto direito e não gastam a vez: dá para jogar 2 por turno.
+
+Toda luta terminada dá um baú com 2 ou 3 cartas para a sua coleção, guardada no navegador (localStorage).
+Antes da luta dá para levar até 2 delas na manga. Cartas míticas só saem de baú.
+
+| Baú | Derrota | Vitória | Boss ou 2x2 | Topo da Torre |
+| --- | --- | --- | --- | --- |
+| Comum | 64% | 46% | 30% | 0% |
+| Raro | 24% | 28% | 32% | 0% |
+| Épico | 9% | 15% | 21% | 55% |
+| Lendário | 2,5% | 8% | 12% | 35% |
+| Mítico | 0,5% | 3% | 5% | 10% |
+
+Arquivos: `js/duo.js` (2x2), `js/cards.js` (regras das cartas), `js/cardart.js` (desenhos e moldura), `js/chest.js` (baú e coleção).
+
 ## X1 online
 
 1. Rode `npm run online`. O terminal mostra um link `https://….trycloudflare.com/jogo/`. O link público usa o [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/), que precisa estar instalado.
@@ -33,9 +82,9 @@ Amigo na mesma rede Wi-Fi não precisa do link público: use o endereço "Na sua
 
 ## Como jogar
 
-1. Escolha **Jogar contra a CPU**, **2 jogadores (mesmo PC)** ou **⚔️ Batalha de Boss**.
+1. Escolha **Jogar contra a CPU** ou um dos outros modos do menu.
 2. Monte o time: clique em 3 cartas (o número mostra a ordem).
-3. Equipe os itens: até 6 por personagem, sem repetir o mesmo item. São 33 no total: 11 de ataque, 11 de defesa e 11 de assistência. Os ícones aparecem na carta e no painel da batalha. O jogo lembra o último equipamento de cada personagem.
+3. Equipe os itens: até 6 por personagem, sem repetir o mesmo item. São 46 no total, entre ataque, defesa e assistência. Os ícones aparecem na carta e no painel da batalha. O jogo lembra o último equipamento de cada personagem.
 4. Escolha qual carta invocar. Ela voa até o círculo e o lutador 3D aparece.
 5. Na sua vez, escolha um poder (ou aperte 1–4), um combo em dupla ou troque de carta. Cada turno dá +2 de energia (✦); o ataque básico é grátis e devolve +1.
 6. Quando um lutador cai, o dono invoca o próximo. Vence quem derrubar as 3 cartas do outro.
@@ -126,7 +175,7 @@ Os Inéditos têm combos entre si: Zica + Sucatron, Sucatron + Marreta, Marreta 
 
 ## Batalha de Boss
 
-No menu, clique em **⚔️ Batalha de Boss** e escolha o chefe. As 3 cartas entram juntas na arena: a 1ª que você escolher é o **tanque** (fica na frente) e as outras duas são **suportes** (ficam atrás).
+No menu, clique em **⚔️ Boss** e escolha o chefe. As 3 cartas entram juntas na arena: a 1ª que você escolher é o **tanque** (fica na frente) e as outras duas são **suportes** (ficam atrás).
 
 - Na sua vez, cada carta age uma vez, em sequência: primeiro o tanque, depois os suportes. Cada carta tem a própria energia (+2✦ por rodada).
 - Depois o chefe age. Os golpes únicos acertam o tanque em 60% das vezes e um suporte no resto; alguns golpes acertam o time inteiro.
@@ -141,6 +190,8 @@ No menu, clique em **⚔️ Batalha de Boss** e escolha o chefe. As 3 cartas ent
 - **Colapso Dimensional**: o chão vira pixels, sobe num redemoinho e desaba no time, com as cores da tela invertidas;
 - **Abismo Eterno**: dois olhos gigantes se abrem no céu e chovem lasers vermelhos;
 - **Apagar**: uma mão de pixels apaga o mais fraco do time (dano triplo abaixo de 30% de vida).
+
+**O Bug do Sistema · O ParçaOS possuído** (720 de vida). Ele ataca o time e também a sua tela: embaralha os botões, inverte as cores e faz a imagem falhar. Em rodadas alternadas abre janelas do ParçaOS que você precisa fechar antes da vez dele; cada uma que sobrar tira 7 de vida. Abaixo de 45% da vida fica mais forte, solta o especial mais vezes e abre janelas toda rodada.
 
 Os chefes ficam em `BOSSES`, em `js/data.js`.
 
@@ -173,11 +224,15 @@ Os itens ficam em `js/items.js`. Para criar um novo, copie uma entrada e combine
 
 - `js/data.js`: cartas, elementos, poderes e regras.
 - `js/heroes.js`: os 11 Inéditos e os combos deles. `js/heroes3d.js`: os modelos. `js/powers.js`: os golpes.
-- `js/items.js`: os 33 itens e como os efeitos se somam.
+- `js/items.js`: os 46 itens e como os efeitos se somam.
 - `js/fighter.js`: o boneco 3D (corpo chibi, rosto da foto, cabelo, roupas, acessórios, animações).
 - `js/arena.js`: câmera, partículas e todos os poderes.
 - `js/themes.js`: as arenas temáticas (céu, piso, luz e cenário).
 - `js/game.js`: turnos, dano, IA da CPU e interface.
+- `js/modes.js`: Torre, Draft e Torneio. `js/rules.js`: as regras malucas do draft.
+- `js/stage.js`: cicatrizes, caixa misteriosa, balões de fala e o Bug. `js/glitch.js`: a tela invadida.
+- `js/skins.js` e `js/skinparts.js`: variantes. `js/creator.js`: criador de carta.
+- `js/stats.js`: Hall da Fama e títulos. `js/narrator.js`: narração. `js/emotes.js`: emotes. `js/photo.js`: modo foto.
 - `js/net.js`: conexão do X1 online e o sorteio com semente compartilhada.
 - `server.js`: servidor (arquivos, salas e túnel público).
 - `js/sfx.js`: sons sintetizados com Web Audio (nenhum arquivo de áudio).

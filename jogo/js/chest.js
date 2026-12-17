@@ -9,7 +9,8 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { V, rand, pick, ease, tween, wait, hdr, glowSprite, dispose } from './util.js';
-import { CARDS, RARITY, CARD_KINDS, cardById } from './cards.js';
+import { CARDS, CARD_KINDS, cardById } from './cards.js';
+import { powerCard, powerCardBack } from './cardart.js';
 import { sfx } from './sfx.js';
 
 const $ = sel => document.querySelector(sel);
@@ -28,6 +29,7 @@ export const ODDS = {
   derrota: [64, 24, 9, 2.5, .5],
   vitoria: [46, 28, 15, 8, 3],
   especial: [30, 32, 21, 12, 5], // vencer o chefe ou o 2x2
+  topo: [0, 0, 55, 35, 10], // topo da Torre: épico para cima, garantido
 };
 const LEVEL = { comum: 0, rara: 1, epica: 2, lendaria: 3, mitica: 4 };
 const weighted = (list, weight) => {
@@ -236,9 +238,7 @@ export async function openChest(arena, { tier, cards }, owned = {}) {
     const el = document.createElement('div');
     el.className = `loot is-${card.rarity}`;
     el.style.setProperty('--k', CARD_KINDS[card.kind].color);
-    el.innerHTML = `<div class="loot-in"><div class="loot-back"><b>DP</b></div><div class="loot-front">
-      <span class="loot-rarity">${RARITY[card.rarity].name}</span><span class="loot-icon">${card.icon}</span><b>${card.name}</b><p>${card.desc}</p>
-      <small>${CARD_KINDS[card.kind].name}</small></div></div>${owned[card.id] ? '' : '<span class="loot-new">Nova!</span>'}`;
+    el.innerHTML = `<div class="loot-in"><div class="loot-back">${powerCardBack()}</div><div class="loot-front">${powerCard(card)}</div></div>${owned[card.id] ? '' : '<span class="loot-new">Nova!</span>'}`;
     row.append(el);
     return el;
   });

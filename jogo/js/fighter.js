@@ -14,6 +14,9 @@ import {
 import { ELEMENTS } from './data.js';
 import { sfx } from './sfx.js';
 import { HeroParts } from './heroes3d.js';
+import { EmoteParts } from './emotes.js';
+import { BugParts } from './stage.js';
+import { SkinParts } from './skinparts.js';
 
 const R = .52; // raio da cabeça
 const UP = V(0, 1, 0);
@@ -136,6 +139,7 @@ export class Fighter {
     else if (look.bat) this.buildBat();
     else if (look.robot) this.buildRobot();
     else if (look.worm) this.buildWorm();
+    else if (look.bug) this.buildBug();
     else this.buildHuman(look, B, face);
 
     for (const extra of look.extras || []) this[`extra_${extra}`]?.(look, B);
@@ -937,7 +941,7 @@ export class Fighter {
 
   extra_tie() {
     const { add } = this;
-    const tieMat = new THREE.MeshStandardMaterial({ color: '#ff2f9a', emissive: '#ff2f9a', emissiveIntensity: .25, roughness: .4 });
+    const tieMat = new THREE.MeshStandardMaterial({ color: this.char.look.tie || '#ff2f9a', emissive: this.char.look.tie || '#ff2f9a', emissiveIntensity: .25, roughness: .4 });
     add(new THREE.BoxGeometry(.08, .07, .05), tieMat, 0, 1.84, .23);
     const tie = this.tie = new THREE.Group();
     tie.position.set(0, 1.81, .25);
@@ -980,7 +984,7 @@ export class Fighter {
   /* Dobok de taekwondo: faixa amarela com nó e as duas pontas soltas. */
   extra_dobok(look, B) {
     const { add } = this;
-    const belt = new THREE.MeshStandardMaterial({ color: '#ffd23a', roughness: .7, emissive: '#5a4300', emissiveIntensity: .15 });
+    const belt = new THREE.MeshStandardMaterial({ color: look.belt || '#ffd23a', roughness: .7, emissive: look.belt || '#5a4300', emissiveIntensity: .15 });
     const ring = add(new THREE.TorusGeometry(.33 * B, .045, 8, 32), belt, 0, 1.13, 0);
     ring.rotation.x = Math.PI / 2;
     ring.scale.set(1, .78, 1);
@@ -1274,6 +1278,7 @@ export class Fighter {
       a.elbow.rotation.x = damp(a.elbow.rotation.x, -bend, this.posing ? 34 : 14, dt);
     }
     this.updateHero(t, p, dt);
+    this.updateBug(t, dt);
     this.updateFury(t, dt);
     if (this.glitchy && !this.posing) {
       // falhas de imagem rápidas, de vez em quando
@@ -1281,6 +1286,7 @@ export class Fighter {
       if (this.glitchT <= 0) { this.glitchT = rand(.5, 1.8); this.glitchFor = .09; this.glitchX = rand(-.14, .14); }
       if (this.glitchFor > 0) { this.glitchFor -= dt; this.body.position.x = this.glitchX; } else this.body.position.x = 0;
     }
+    this.updateEmote(dt);
     if (this.tie) this.tie.rotation.z = Math.sin(p * 2.4) * .12;
     if (this.tail) this.tail.rotation[this.hop ? 'y' : 'z'] = Math.sin(p * 9) * .5;
     if (this.ears) this.ears.forEach((ear, i) => { ear.rotation.x = Math.sin(p * 3 + i) * .12; });
@@ -1683,4 +1689,4 @@ export class Fighter {
   }
 }
 
-Object.assign(Fighter.prototype, HeroParts);
+Object.assign(Fighter.prototype, HeroParts, BugParts, SkinParts, EmoteParts);

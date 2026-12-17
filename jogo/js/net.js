@@ -1,13 +1,13 @@
 /* ==========================================================================
-   Rede do X1 e do 2x2 online. Todos os navegadores rodam a mesma luta com a mesma
+   Rede do X1, do 2x2 e do torneio online. Todos os navegadores rodam a mesma luta com a mesma
    semente aleatória; só as escolhas de cada jogador (time, itens, carta,
    poder) passam pelo servidor. Por isso todas as telas mostram o mesmo duelo.
 
-   No 2x2 cada mensagem chega com o lugar de quem mandou (`seat`). O anfitrião
+   No 2x2 e no torneio cada mensagem chega com o lugar de quem mandou (`seat`). O anfitrião
    joga pelos bots e pelos que caíram mandando `as: lugar`.
    ========================================================================== */
 
-const CONTROL = new Set(['start', 'rematch', 'picks', 'chat', 'ping']);
+const CONTROL = new Set(['start', 'rematch', 'picks', 'chat', 'ping', 'hello', 'emote']);
 
 export class Net {
   constructor() {

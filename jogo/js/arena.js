@@ -17,6 +17,7 @@ import { sfx } from './sfx.js';
 import { Fighter } from './fighter.js';
 import { drawnFace } from './heroes3d.js';
 import { POWERS, PowerTools } from './powers.js';
+import { StageParts, SCAR_OF, BUG_POWERS, BUG_AOE } from './stage.js';
 import { THEMES, themeById, mergeStatic } from './themes.js';
 import { PRESETS, AutoQuality } from './quality.js';
 import {
@@ -739,6 +740,8 @@ export class Arena {
     this.printers = new Map(); // uma por lutador
     this.setTargets([]);
     this.wide = false;
+    this.box = null; // estava em bossProps
+    this.clearScars();
     this.decals.clear();
     this.cinemaShot = null;
     this.tint(null, 0, 200);
@@ -946,6 +949,7 @@ export class Arena {
     this.shockwave(pos, colors[1], 6 * s, 650, 1.1);
     this.shockwave(pos, '#ffffff', 3.5 * s, 350, 1.2);
     this.decals.add(pos, { kind: 'scorch', size: 2.6 * s, life: 7 });
+    if (s > .75) this.scar(pos, s > 1.9 ? 'crater' : 'burn', Math.min(3, 1.5 * s));
     this.lightFlash(pos.clone().add(V(0, 1.5, 0)), colors[1], Math.min(150, 100 * s), 700);
     this.flash(colors[1], Math.min(.28, .18 * s));
     this.impact(pos, Math.min(1.9, .9 + s * .45));
@@ -4017,6 +4021,7 @@ export class Arena {
   /* Golpes que acertam o time inteiro. onHit(i, golpe) é chamado para cada alvo. */
   async playAoE(ability, caster, targets, onHit) {
     const hits = ability.hits || 1;
+    caster.stopEmote(); targets.forEach(f => f.stopEmote());
     if (ability.ult) {
       this.cinema(caster.home.clone().add(V(-2.8, 3.2, 6)), caster.chest().add(V(0, .8, 0)));
       sfx('charge');
@@ -4428,7 +4433,8 @@ export class Arena {
         break;
       }
       default:
-        targets.forEach((_, i) => onHit(i, 0));
+        if (BUG_AOE[ability.vfx]) await BUG_AOE[ability.vfx].call(this, caster, targets, onHit, hits);
+        else targets.forEach((_, i) => onHit(i, 0));
     }
     if (caster.posing && ability.ult) await caster.castEnd();
   }
@@ -4979,6 +4985,12 @@ export class Arena {
     const color = ELEMENTS[caster.char.element].color;
     const hits = ability.hits || 1;
     const ult = ability.ult;
+    caster.stopEmote(); target?.stopEmote();
+    const mark = SCAR_OF[ability.vfx] || (ult && ability.kind === 'attack' ? 'crack' : null);
+    if (mark && ability.kind === 'attack') {
+      const land = onHit;
+      onHit = i => { land(i); if (i === hits - 1 && target) this.scar(target.feet(), mark, ult ? 2.6 : 1.5); };
+    }
 
     if (ult && ability.vfx !== 'duo') {
       // carga: câmera fecha no lançador, que sobe brilhando
@@ -5216,4 +5228,5 @@ export class Arena {
   }
 }
 
-Object.assign(Arena.prototype, PowerTools);
+Object.assign(Arena.prototype, PowerTools, StageParts);
+Object.assign(POWERS, BUG_POWERS);

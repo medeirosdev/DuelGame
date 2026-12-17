@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Duelo dos Parças</title>
-  <meta name="description" content="Jogo de cartas 3D com batalhas 1x1 e 2x2 entre os amigos.">
+  <meta name="description" content="Jogo de cartas 3D com X1, 2x2, torneio, torre e chefões entre os amigos.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚡</text></svg>">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -41,13 +41,24 @@
       <p class="eyebrow">Jogo de cartas 3D</p>
       <h1 class="logo">Duelo<br><span>dos Parças</span></h1>
       <p class="tagline">Escolha uma carta, invoque seu amigo na arena e acabe com o outro na base do raio e do meteoro.</p>
-      <div class="menu-actions">
+      <div class="menu">
         <button class="btn btn-primary" data-start="cpu">Jogar contra a CPU</button>
-        <button class="btn" data-online type="button">🌍 X1 online</button>
-        <button class="btn btn-duo" data-duo type="button">🤝 2x2 online</button>
-        <button class="btn" data-start="pvp">2 jogadores (mesmo PC)</button>
-        <button class="btn btn-boss" data-boss type="button">⚔️ Batalha de Boss</button>
-        <button class="btn" id="open-album" type="button">🃏 Minhas cartas <small id="album-count"></small></button>
+        <div class="menu-group"><h2>Sozinho</h2><div>
+          <button class="btn" data-tower type="button">🗼 Torre</button>
+          <button class="btn" data-draft type="button">🎰 Draft caótico</button>
+          <button class="btn" data-boss type="button">⚔️ Boss</button>
+        </div></div>
+        <div class="menu-group"><h2>Com o grupo</h2><div>
+          <button class="btn" data-online type="button">🌍 X1 online</button>
+          <button class="btn" data-duo type="button">🤝 2x2 online</button>
+          <button class="btn" data-cup type="button">🏆 Torneio</button>
+          <button class="btn" data-start="pvp">👥 Mesmo PC</button>
+        </div></div>
+        <div class="menu-group"><h2>Coleção</h2><div>
+          <button class="btn" id="open-album" type="button">🃏 Minhas cartas <small id="album-count"></small></button>
+          <button class="btn" id="open-creator" type="button">🧬 Criar carta</button>
+          <button class="btn" id="open-hall" type="button">🏅 Hall da Fama</button>
+        </div></div>
       </div>
       <p class="elements-legend" aria-label="Vantagens de elemento">
         <span>⚡ Raio</span> › <span>🌊 Água</span> › <span>🔥 Fogo</span> › <span>🌌 Cósmico</span> › <span>🪨 Terra</span> › <span>🌑 Sombra</span> › <span>⚡ Raio</span> · <span>👑 Realeza</span> não tem fraqueza, só o <span>🦈 Tuba</span> a derruba · <span>✨ Lendário</span> e <span>🐉 Mítico</span> ficam fora da roda
@@ -177,11 +188,101 @@
     </div>
   </section>
 
+  <!-- ESCOLHA DE UMA ENTRE VÁRIAS (torre, draft) ---------------------------->
+  <section class="screen" id="screen-choice" hidden>
+    <div class="team-wrap choice-wrap">
+      <p class="eyebrow" id="choice-eyebrow"></p>
+      <h2 class="team-title" id="choice-title"></h2>
+      <p class="equip-sub" id="choice-sub"></p>
+      <div class="choice-body">
+        <aside class="choice-side" id="choice-side" hidden></aside>
+        <div class="choice-tiles" id="choice-tiles"></div>
+      </div>
+      <div class="menu-actions"><button class="btn" data-menu type="button">Sair para o menu</button></div>
+    </div>
+  </section>
+
+  <!-- TORNEIO --------------------------------------------------------------->
+  <section class="screen" id="screen-cup-mode" hidden>
+    <div class="team-wrap choice-wrap">
+      <p class="eyebrow">Torneio</p>
+      <h2 class="team-title">Onde vai ser?</h2>
+      <p class="equip-sub">Mata-mata de 4 ou 8. Quem faltar vira bot.</p>
+      <div class="choice-tiles">
+        <button class="choice-tile" id="cup-online" type="button" style="--c:var(--mint)"><span class="ct-icon">🌍</span><b>Online</b><small>Cada um no seu aparelho. Quem espera assiste ao vivo em 3D.</small></button>
+        <button class="choice-tile" id="cup-local" type="button" style="--c:var(--pink)"><span class="ct-icon">🛋️</span><b>Mesmo PC</b><small>Todo mundo no sofá, passando o mouse.</small></button>
+      </div>
+      <div class="menu-actions"><button class="btn" data-menu type="button">Voltar</button></div>
+    </div>
+  </section>
+  <section class="screen" id="screen-cup-setup" hidden>
+    <div class="team-wrap choice-wrap">
+      <p class="eyebrow">Torneio no mesmo PC</p>
+      <h2 class="team-title">Quem vai jogar?</h2>
+      <div class="equip-filters" id="cup-sizes"></div>
+      <div class="cup-names" id="cup-names"></div>
+      <div class="menu-actions">
+        <button class="btn btn-primary" id="cup-local-go" type="button">Montar os times</button>
+        <button class="btn" data-menu type="button">Voltar</button>
+      </div>
+    </div>
+  </section>
+  <section class="screen" id="screen-cup" hidden>
+    <div class="team-wrap cup-wrap">
+      <p class="eyebrow" id="cup-eyebrow"></p>
+      <h2 class="team-title" id="cup-title"></h2>
+      <p class="equip-sub" id="cup-sub"></p>
+      <div class="cup-bracket" id="cup-bracket"></div>
+      <div class="menu-actions">
+        <button class="btn btn-primary" id="cup-go" type="button">Começar a luta</button>
+        <button class="btn" data-menu type="button">Sair</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- HALL DA FAMA ----------------------------------------------------------->
+  <section class="screen" id="screen-hall" hidden>
+    <div class="team-wrap hall-wrap">
+      <p class="eyebrow">Estatísticas e troféus</p>
+      <h2 class="team-title">Hall da Fama</h2>
+      <div class="equip-filters">
+        <button class="filter" data-hall="eu" type="button">Neste navegador</button>
+        <button class="filter" data-hall="grupo" type="button">Do grupo</button>
+        <button class="filter" data-hall="titulos" type="button">Títulos</button>
+      </div>
+      <div id="hall-body"></div>
+      <div class="menu-actions"><button class="btn" data-menu type="button">Voltar</button></div>
+    </div>
+  </section>
+
+  <!-- CRIAR CARTA ------------------------------------------------------------>
+  <section class="screen" id="screen-creator" hidden>
+    <div class="cr-wrap">
+      <header>
+        <p class="eyebrow">Laboratório</p>
+        <h2 class="team-title">Criar carta</h2>
+        <div class="cr-mine" id="cr-mine"></div>
+      </header>
+      <div class="cr-tabs" role="tablist" aria-label="Etapas">
+        <button type="button" role="tab" data-cr-step="0">1 · Foto e nome</button>
+        <button type="button" role="tab" data-cr-step="1">2 · Boneco</button>
+        <button type="button" role="tab" data-cr-step="2">3 · Poderes</button>
+      </div>
+      <div class="cr-form" id="cr-form"></div>
+      <div class="menu-actions">
+        <button class="btn btn-primary" id="cr-save" type="button">Criar carta</button>
+        <button class="btn" id="cr-delete" type="button" hidden>Apagar carta</button>
+        <button class="btn" id="cr-back" type="button">Voltar</button>
+      </div>
+    </div>
+    <div class="cr-card" id="cr-card" aria-label="Prévia da carta"></div>
+  </section>
+
   <!-- BATALHA ------------------------------------------------------------->
   <section id="hud" hidden>
     <header class="hud-top">
       <div class="pp" id="pp-0"></div>
-      <div class="turn" id="turn"><span class="turn-round" id="turn-round">Rodada 1</span><span class="turn-who" id="turn-who"></span><div class="turn-queue" id="turn-queue" aria-label="Ordem dos turnos" hidden></div></div>
+      <div class="turn" id="turn"><span class="turn-round" id="turn-round">Rodada 1</span><span class="turn-who" id="turn-who"></span><div class="turn-queue" id="turn-queue" aria-label="Ordem dos turnos" hidden></div><div class="mods" id="mods"></div></div>
       <div class="pp pp-right" id="pp-1"></div>
     </header>
 
@@ -199,6 +300,9 @@
       <div class="chat-list" id="chat-list" hidden></div>
       <button class="chat-toggle" id="chat-toggle" type="button" title="Recados rápidos" aria-label="Recados rápidos">💬</button>
     </div>
+
+    <div class="emotes" id="emotes" aria-label="Emotes"></div>
+    <p class="spectator" id="spectator" hidden>👁 Assistindo ao vivo</p>
 
     <div class="bottom">
       <div class="prompt" id="prompt"></div>
@@ -230,8 +334,32 @@
       <div class="end-loot" id="end-loot" hidden></div>
       <div class="menu-actions">
         <button class="btn btn-primary" id="btn-rematch">Revanche</button>
+        <button class="btn" id="btn-photo" type="button">📸 Foto da vitória</button>
         <button class="btn" id="btn-menu">Menu</button>
       </div>
+    </div>
+  </section>
+
+  <!-- MODO FOTO -------------------------------------------------------------->
+  <section class="photo" id="photo" aria-label="Modo foto" hidden>
+    <div class="photo-pad" id="photo-pad"></div>
+    <p class="photo-hint">Arraste para girar · role para aproximar</p>
+    <div class="photo-bar">
+      <input id="photo-caption" maxlength="40" aria-label="Legenda da foto" placeholder="Legenda">
+      <div class="photo-poses" id="photo-poses"></div>
+      <button class="btn btn-primary" id="photo-save" type="button">📸 Salvar foto</button>
+      <button class="btn" id="photo-close" type="button">Voltar</button>
+    </div>
+  </section>
+
+  <!-- VARIANTE NOVA ---------------------------------------------------------->
+  <section class="skin-pop" id="skin-pop" role="dialog" aria-label="Variante nova" hidden>
+    <p class="eyebrow">Variante nova!</p>
+    <h2 class="team-title" id="skin-name"></h2>
+    <div class="skin-card" id="skin-card"></div>
+    <div class="menu-actions">
+      <button class="btn btn-primary" id="skin-wear" type="button">Vestir agora</button>
+      <button class="btn" id="skin-keep" type="button">Guardar</button>
     </div>
   </section>
 
@@ -250,13 +378,20 @@
       <h2 class="team-title">Minhas cartas</h2>
       <p class="equip-sub" id="album-sub"></p>
       <div class="album" id="album"></div>
+      <h3 class="album-h">Variantes</h3>
+      <p class="equip-sub" id="album-skins-sub"></p>
+      <div class="album-skins" id="album-skins"></div>
       <div class="menu-actions"><button class="btn" id="album-back" type="button">Voltar</button></div>
     </div>
   </section>
 
   <button class="mute" id="mute" type="button" aria-pressed="false" title="Som">🔊</button>
+  <button class="voice" id="voice" type="button" aria-pressed="false" aria-label="Narrador com voz">🎙️</button>
   <button class="quality" id="quality" type="button" title="Qualidade gráfica (clique para trocar)">⚙️ <span id="quality-label">Auto</span></button>
   <div class="fps" id="fps" hidden></div>
+  <div class="roulette" id="roulette" hidden></div>
+  <div class="popups" id="popups" hidden></div>
+  <div class="title-pop" id="title-pop" role="status" hidden></div>
   <div class="toast" id="toast" role="status" hidden></div>
   <button class="quit" id="quit" type="button" title="Voltar ao menu" hidden>✕</button>
 
