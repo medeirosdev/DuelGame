@@ -3,8 +3,8 @@
    Servidor do Duelo dos Parças (Node puro, sem dependências).
 
    - Serve o jogo (/jogo/) e as fotos (/Photos/).
-   - Cria salas de X1 online por WebSocket (/ws) e repassa as jogadas
-     entre os dois jogadores. Toda a lógica da luta roda no navegador de
+   - Cria salas de X1 (2 lugares) e de 2x2 (4 lugares) por WebSocket (/ws) e
+     repassa as jogadas entre os jogadores. Toda a lógica da luta roda no navegador de
      cada um, de forma determinística; o servidor só entrega mensagens.
    - Com --tunnel, abre um túnel do Cloudflare e mostra um link público
      para o amigo jogar de qualquer lugar.
@@ -145,41 +145,80 @@ class Peer {
       if (rooms.size >= MAX_ROOMS) { this.send({ type: 'error', message: 'Servidor cheio. Tente de novo daqui a pouco.' }); return; }
       this.leave();
       const code = newCode();
-      this.room = { code, host: this, guest: null };
+      const size = msg.mode === 'duo' ? 4 : 2;
+      this.room = { code, size, host: this, members: Array(size).fill(null), started: false };
+      this.room.members[0] = this;
       rooms.set(code, this.room);
-      this.send({ type: 'created', code });
+      if (size === 4) this.syncRoom();
+      else this.send({ type: 'created', code });
     } else if (msg.type === 'join') {
       const room = rooms.get(String(msg.code || '').toUpperCase().trim());
       if (!room) { this.send({ type: 'error', message: 'Sala não encontrada. Confira o código.' }); return; }
-      if (room.guest || room.host === this) { this.send({ type: 'error', message: 'Essa sala já está cheia.' }); return; }
+      if (room.members.includes(this) || !room.members.includes(null)) { this.send({ type: 'error', message: 'Essa sala já está cheia.' }); return; }
+      if (room.started) { this.send({ type: 'error', message: 'Essa luta já começou. Espere acabar para entrar.' }); return; }
       this.leave();
-      room.guest = this;
+      // no 2x2, quem chega ocupa primeiro o time mais vazio
+      const count = t => room.members.slice(t * 2, t * 2 + 2).filter(Boolean).length;
+      const order = room.size === 4 && count(1) < count(0) ? [2, 3, 0, 1] : room.members.map((_, i) => i);
+      room.members[order.find(i => !room.members[i])] = this;
       this.room = room;
+      if (room.size === 4) { this.syncRoom(); return; }
       this.send({ type: 'joined', code: room.code, peer: room.host.name });
       room.host.send({ type: 'peer-joined', peer: this.name });
     } else if (msg.type === 'relay') {
-      this.other()?.send({ type: 'relay', data: msg.data });
+      const from = this.seat();
+      for (const p of this.others()) p.send(this.room.size === 4 ? { type: 'relay', from, data: msg.data } : { type: 'relay', data: msg.data });
+    } else if (msg.type === 'seat') { // 2x2: mudar de lugar (só para um vazio)
+      const room = this.room, to = Number(msg.seat);
+      if (!room || room.size !== 4 || room.started || room.members[to] !== null) return;
+      room.members[this.seat()] = null;
+      room.members[to] = this;
+      this.syncRoom();
+    } else if (msg.type === 'shuffle') { // 2x2: o anfitrião sorteia os times
+      const room = this.room;
+      if (!room || room.size !== 4 || room.started || room.host !== this) return;
+      const m = room.members;
+      for (let i = 3; i > 0; i--) { const j = randomInt(i + 1); [m[i], m[j]] = [m[j], m[i]]; }
+      this.syncRoom();
+    } else if (msg.type === 'start' && this.room?.size === 4 && this.room.host === this && !this.room.started) {
+      // passa pelo servidor para os quatro receberem a mesma lista de lugares
+      this.room.started = true;
+      const seats = this.room.members.map(p => p?.name ?? null);
+      for (const p of this.room.members) p?.send({ type: 'duo-start', seats, data: msg.data });
+    } else if (msg.type === 'reopen' && this.room?.host === this) { // a luta acabou: volta para a sala
+      this.room.started = false;
+      if (this.room.size === 4) this.syncRoom();
     } else if (msg.type === 'leave') {
       this.leave();
     }
   }
 
-  other() {
-    if (!this.room) return null;
-    return this.room.host === this ? this.room.guest : this.room.host;
+  seat() { return this.room ? this.room.members.indexOf(this) : -1; }
+  others() { return this.room ? this.room.members.filter(p => p && p !== this) : []; }
+
+  /* 2x2: conta para todo mundo quem está em qual lugar. */
+  syncRoom() {
+    const { code, members, host, started } = this.room;
+    const seats = members.map(p => p?.name ?? null);
+    for (const [i, p] of members.entries()) p?.send({ type: 'room', code, seats, you: i, host: members.indexOf(host), started });
   }
 
   leave() {
     const room = this.room;
     if (!room) return;
-    this.other()?.send({ type: 'peer-left' });
-    if (room.host === this) {
-      rooms.delete(room.code);
-      if (room.guest) room.guest.room = null;
-    } else {
-      room.guest = null;
-    }
+    const seat = this.seat();
+    const others = this.others();
+    room.members[seat] = null;
     this.room = null;
+    if (room.host === this) { // sem anfitrião não tem sala
+      rooms.delete(room.code);
+      for (const p of others) { p.room = null; p.send({ type: 'peer-left' }); }
+    } else if (room.size === 4) {
+      for (const p of others) p.send({ type: 'seat-left', seat, peer: this.name });
+      others[0]?.syncRoom();
+    } else {
+      for (const p of others) p.send({ type: 'peer-left' });
+    }
   }
 
   onClose() {

@@ -1,10 +1,13 @@
 /* ==========================================================================
-   Rede do X1 online. Os dois navegadores rodam a mesma luta com a mesma
+   Rede do X1 e do 2x2 online. Todos os navegadores rodam a mesma luta com a mesma
    semente aleatória; só as escolhas de cada jogador (time, itens, carta,
-   poder) passam pelo servidor. Por isso as duas telas mostram o mesmo duelo.
+   poder) passam pelo servidor. Por isso todas as telas mostram o mesmo duelo.
+
+   No 2x2 cada mensagem chega com o lugar de quem mandou (`seat`). O anfitrião
+   joga pelos bots e pelos que caíram mandando `as: lugar`.
    ========================================================================== */
 
-const CONTROL = new Set(['start', 'rematch']);
+const CONTROL = new Set(['start', 'rematch', 'picks', 'chat', 'ping']);
 
 export class Net {
   constructor() {
@@ -12,6 +15,7 @@ export class Net {
     this.queue = [];      // jogadas do amigo ainda não consumidas
     this.waiting = null;  // quem está esperando a próxima jogada
     this.handlers = {};
+    this.hostSeat = 0;
   }
 
   on(type, fn) { this.handlers[type] = fn; return this; }
@@ -34,7 +38,7 @@ export class Net {
       ws.onmessage = ev => {
         let msg;
         try { msg = JSON.parse(ev.data); } catch { return; }
-        if (msg.type === 'relay') this.onRelay(msg.data);
+        if (msg.type === 'relay') this.onRelay(msg.data, msg.from);
         else this.emit(msg.type, msg);
       };
     });
@@ -42,7 +46,7 @@ export class Net {
 
   raw(obj) { if (this.connected) this.ws.send(JSON.stringify(obj)); }
 
-  async create(name) { await this.connect(); this.raw({ type: 'create', name }); }
+  async create(name, mode) { await this.connect(); this.raw({ type: 'create', name, mode }); }
   async join(code, name) { await this.connect(); this.raw({ type: 'join', code, name }); }
 
   leave() {
@@ -70,10 +74,11 @@ export class Net {
   /* Mensagens entre os dois jogadores. */
   send(data) { this.raw({ type: 'relay', data }); }
 
-  onRelay(data) {
+  onRelay(data, from) {
     if (!data || typeof data !== 'object') return;
+    if (from != null) data.seat = from === this.hostSeat && data.as != null ? data.as : from;
     if (CONTROL.has(data.t)) { this.emit(data.t, data); return; }
-    if (this.waiting && this.waiting.t === data.t) {
+    if (this.waiting && this.waiting.t === data.t && (this.waiting.seat == null || this.waiting.seat === data.seat)) {
       const w = this.waiting;
       this.waiting = null;
       w.resolve(data);
@@ -83,10 +88,20 @@ export class Net {
   }
 
   /* Espera a próxima jogada do amigo do tipo `t` (time, itens, carta, poder). */
-  expect(t) {
-    const i = this.queue.findIndex(d => d.t === t);
+  expect(t, seat = null) {
+    const i = this.find(t, seat);
     if (i >= 0) return Promise.resolve(this.queue.splice(i, 1)[0]);
-    return new Promise((resolve, reject) => { this.waiting = { t, resolve, reject }; });
+    return new Promise((resolve, reject) => { this.waiting = { t, seat, resolve, reject }; });
+  }
+
+  find(t, seat = null) { return this.queue.findIndex(d => d.t === t && (seat == null || d.seat === seat)); }
+
+  /* Quem a gente esperava caiu: devolve null para o anfitrião jogar no lugar. */
+  giveUp(seat) {
+    if (!this.waiting || this.waiting.seat !== seat) return;
+    const w = this.waiting;
+    this.waiting = null;
+    w.resolve(null);
   }
 }
 

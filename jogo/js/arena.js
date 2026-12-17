@@ -589,9 +589,9 @@ export class Arena {
       target = V(Math.sin(a) * 12, 4.6, Math.cos(a) * 12);
       look = V(0, 1, 0);
     } else {
-      const d = this.fitDist;
-      target = V(Math.sin(t * .12) * .6, 3.9 + (d - 10.8) * .3, d);
-      look = V(0, 1.5, 0);
+      const d = this.wide ? Math.max(13.2, this.fitDist * 1.36) : this.fitDist;
+      target = V(Math.sin(t * .12) * .6, (this.wide ? 6.2 : 3.9) + (d - (this.wide ? 13.2 : 10.8)) * .3, d);
+      look = V(0, this.wide ? .9 : 1.5, 0);
       // acompanha de leve quem sai correndo do lugar
       for (const f of this.fighters) {
         if (!f || f.dead) continue;
@@ -610,6 +610,9 @@ export class Arena {
       this.shakeAmt *= Math.pow(.02, realDt);
     }
     this.camera.lookAt(this.camLook);
+    if (this.targetRings) for (const r of this.targetRings) { r.position.x = r.userData.f.root.position.x; r.position.z = r.userData.f.root.position.z; r.rotation.z += dt * 1.6; r.scale.setScalar(1 + Math.sin(t * 6) * .07); }
+    this.camera.updateMatrixWorld();
+    this.onFrame?.();
     this.composer.render();
   }
 
@@ -732,13 +735,84 @@ export class Arena {
     this.squad.clear();
     for (const o of this.bossProps) dispose(o);
     this.bossProps.length = 0;
-    this.printers?.forEach(p => p && dispose(p));
-    this.printers = [null, null];
+    this.printers?.forEach(p => dispose(p));
+    this.printers = new Map(); // uma por lutador
+    this.setTargets([]);
+    this.wide = false;
     this.decals.clear();
     this.cinemaShot = null;
     this.tint(null, 0, 200);
     for (const f of this.fighters) f?.remove();
     this.fighters = [null, null];
+  }
+
+  /* ---- 2x2 */
+
+  /* Anéis girando embaixo de quem pode ser escolhido como alvo. */
+  setTargets(list) {
+    this.targetRings?.forEach(r => dispose(r));
+    this.targetRings = list.map(f => {
+      const r = new THREE.Mesh(new THREE.RingGeometry(.95, 1.12, 5, 1), new THREE.MeshBasicMaterial({ color: hdr('#ffd84a', 2.4), transparent: true, opacity: .9, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+      r.rotation.x = -Math.PI / 2;
+      r.position.copy(f.feet()).setY(.08);
+      r.userData.f = f;
+      this.scene.add(r);
+      return r;
+    });
+  }
+
+  /* Passar energia: um fio de luz vai de um aliado ao outro. */
+  async giveEnergy(from, to) {
+    sfx('charge');
+    const a = from.chest(), b = to.chest();
+    await tween(620, (k, t) => {
+      for (let n = 0; n < 3; n++) {
+        const q = Math.max(0, k - n * .05), p = a.clone().lerp(b, q);
+        p.y += Math.sin(q * Math.PI) * 1.6;
+        this.particles.emit({ pos: p.add(V(rand(-.1, .1), rand(-.1, .1), rand(-.1, .1))), color: '#fff3c4', color2: '#ffd84a', intensity: 3, size: rand(.16, .34), life: .4, grow: -.5 });
+      }
+      from.arms.forEach(x => { x.pivot.rotation.x = -1.4 * Math.sin(t * Math.PI); });
+    }, ease.inOut);
+    this.particles.burst(b, 50, { speed: 4, colors: ['#ffd84a', '#ffffff'], size: .12, life: .6, drag: 2 });
+    this.shockwave(to.feet(), '#ffd84a', 2.6, 450);
+  }
+
+  /* Promessa de cobertura: um laço azul liga os dois por um instante. */
+  async coverSign(from, to) {
+    sfx('shield');
+    from.castStart('#6fc8ff', { rise: .15, ms: 350 }).then(() => from.castEnd());
+    const w = this.wire(from.chest(), to.chest(), '#6fc8ff', -.8);
+    this.shockwave(to.feet(), '#6fc8ff', 3, 600);
+    await wait(650);
+    dispose(w);
+  }
+
+  /* Quem dá cobertura pula na frente do aliado e, depois do golpe, volta. */
+  async stepIn(guard, ally) {
+    const spot = ally.home.clone().add(V(ally.side === 0 ? 1.05 : -1.05, 0, .35));
+    const from = guard.root.position.clone();
+    guard.posing = true;
+    sfx('whoosh');
+    await tween(330, (k, t) => {
+      guard.root.position.lerpVectors(from, spot, k);
+      guard.root.position.y = Math.sin(t * Math.PI) * .9;
+      guard.arms.forEach(a => { a.pivot.rotation.x = -1.2 * k; });
+    }, ease.outCubic);
+    guard.home.copy(spot);
+    this.dust(guard.feet(), 18, .7);
+    this.shockwave(guard.feet(), '#6fc8ff', 3, 450);
+  }
+
+  async stepBack(guard, home) {
+    await wait(520); // deixa a pancada assentar antes de andar
+    const from = guard.root.position.clone();
+    guard.home.copy(home);
+    guard.posing = false;
+    await tween(380, (k, t) => {
+      guard.root.position.lerpVectors(from, home, k);
+      guard.root.position.y = Math.sin(t * Math.PI) * .4;
+    }, ease.inOut);
+    guard.root.position.copy(home);
   }
 
   hurt(side, strength) {
@@ -3140,15 +3214,16 @@ export class Arena {
 
   /* Liga a máquina ao lado de quem vai sofrer a inflação. */
   async addPrinter(side) {
-    this.printers ??= [null, null];
-    if (this.printers[side]) { this.printerTick(side); return; }
-    const home = this.fighters[side]?.home || this.homes[side];
+    this.printers ??= new Map();
+    const owner = this.fighters[side];
+    if (this.printers.has(owner)) { this.printerTick(side); return; }
+    const home = owner?.home || this.homes[side];
     const printer = this.makePrinter();
     const spot = home.clone().add(V(side === 0 ? -1.6 : 1.9, 0, -1.3));
     printer.rotation.y = side === 0 ? .5 : -.5;
     printer.position.copy(spot).add(V(0, 10, 0));
     this.scene.add(printer);
-    this.printers[side] = printer;
+    this.printers.set(owner, printer);
     await tween(450, k => { printer.position.y = spot.y + 10 * (1 - k); }, ease.inCubic);
     sfx('slam');
     this.dust(spot, 24, .8);
@@ -3158,7 +3233,7 @@ export class Arena {
 
   /* A máquina cospe dinheiro (a cada turno do alvo). */
   printerTick(side) {
-    const printer = this.printers?.[side];
+    const printer = this.printers?.get(this.fighters[side]);
     if (!printer) return;
     sfx('engine');
     const out = printer.position.clone().add(V(0, .9, .3));
@@ -3170,9 +3245,9 @@ export class Arena {
   }
 
   removePrinter(side) {
-    const printer = this.printers?.[side];
+    const printer = this.printers?.get(this.fighters[side]);
     if (!printer) return;
-    this.printers[side] = null;
+    this.printers.delete(this.fighters[side]);
     this.particles.burst(printer.position.clone().add(V(0, .5, 0)), 40, { speed: 4, colors: ['#d9dde3', '#5fff7a'], size: .1, life: .6, drag: 2 });
     tween(350, k => printer.scale.setScalar(1 - k), ease.inQuad).then(() => dispose(printer));
   }
@@ -3184,7 +3259,7 @@ export class Arena {
     this.popText(caster.side, '*estalo*', 'info');
     await this.addPrinter(target.side);
     // a primeira leva de notas vai direto na cara do alvo
-    const from = this.printers?.[target.side]?.position.clone().add(V(0, 1, 0)) || target.chest();
+    const from = this.printers?.get(target)?.position.clone().add(V(0, 1, 0)) || target.chest();
     const bills = this.billBurst(from, 30, { speed: 7, gravity: 1 });
     await wait(300);
     sfx('hit');
@@ -4442,7 +4517,7 @@ export class Arena {
   /* Coreografia de cada combo: junta os poderes dos dois. `hit()` aplica um golpe. */
   async playDuo(a, caster, partnerChar, target, onHit) {
     // na batalha de boss o parceiro já está em campo: ele mesmo ajuda
-    const onField = [...this.squad].find(f => f !== caster && !f.dead && f.char.id === partnerChar.id);
+    const onField = [...this.squad].find(f => f !== caster && !f.dead && f.side === caster.side && f.char.id === partnerChar.id);
     const assist = onField || await this.summonAssist(caster, partnerChar);
     const who = id => (baseId(caster.char) === id ? caster : assist);
     const total = a.hits || 1;
@@ -4940,16 +5015,16 @@ export class Arena {
         break;
       case 'heal':
         await caster.castStart('#5dff9e');
-        await this.playHeal(caster, ability.glyphs);
+        await this.playHeal(ability.on || caster, ability.glyphs);
         onHit(0);
         await caster.castEnd();
         break;
       case 'shield':
         await caster.castStart(caster.char.colors.secondary);
         sfx('shield');
-        caster.setShield(true);
-        this.particles.burst(caster.chest(), 120, { speed: 5, color: caster.char.colors.secondary, size: .13, life: .7, drag: 2 });
-        this.shockwave(caster.feet(), caster.char.colors.secondary, 4);
+        (ability.on || caster).setShield(true);
+        this.particles.burst((ability.on || caster).chest(), 120, { speed: 5, color: caster.char.colors.secondary, size: .13, life: .7, drag: 2 });
+        this.shockwave((ability.on || caster).feet(), caster.char.colors.secondary, 4);
         onHit(0);
         await caster.castEnd();
         break;

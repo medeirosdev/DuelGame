@@ -29,6 +29,18 @@
    extraTurn          chance de agir duas vezes no turno
    venom              chance de envenenar o alvo em qualquer ataque
    rage               +% de fúria ganha ao levar dano
+   pierce             fração da DEF do alvo que é ignorada
+   grudge             +% de dano conforme perde vida (cheio quando está quase caindo)
+   streak             +% de dano por ataque seguido (acumula até +40%)
+   chill              chance de congelar o alvo em qualquer ataque
+   pickpocket         chance de roubar 1✦ a cada golpe que acerta
+   barrier            entra com blindagem: vida extra que some primeiro
+   airbag             uma vez, abaixo de 30% de vida: cura e escudo
+   counter            chance de revidar quando leva um golpe
+   teamDmg / teamRed  aura: +dano / −dano recebido para o time inteiro em campo
+   teamRegen          cura o time em campo no início da vez
+   basicCharge        energia extra ao usar o golpe básico (e para o aliado no 2x2)
+   helper             ajudas do 2x2 mais baratas e mais fortes
    legacy             ao cair, o time ganha energia e o próximo entra com escudo
    ========================================================================== */
 
@@ -53,6 +65,10 @@ export const ITEMS = [
   { id: 'lupa', cat: 'atk', icon: '🔍', name: 'Lupa do Code Review', desc: '+40% de dano em inimigos com menos de 35% de vida', mods: { execute: .4 } },
   { id: 'catalisador', cat: 'atk', icon: '💥', name: 'Catalisador Supremo', desc: 'Golpe supremo causa +30% de dano', mods: { ult: .3 } },
   { id: 'frasco', cat: 'atk', icon: '🧪', name: 'Frasco Duvidoso', desc: 'Todo ataque tem 35% de chance de aplicar 1 dose de veneno', mods: { venom: .35 } },
+  { id: 'bigorna', cat: 'atk', icon: '⚒️', name: 'Bigorna de Desenho', desc: 'Ignora metade da DEF do adversário', mods: { pierce: .5 } },
+  { id: 'rancor', cat: 'atk', icon: '📓', name: 'Caderninho de Rancor', desc: 'Quanto menos vida você tem, mais dano causa (até +50%)', mods: { grudge: .5 } },
+  { id: 'placar', cat: 'atk', icon: '🎰', name: 'Placar de Combo', desc: 'Cada ataque seguido causa +8% de dano (até +40%)', mods: { streak: .08 } },
+  { id: 'raspadinha', cat: 'atk', icon: '🍧', name: 'Raspadinha Maldita', desc: 'Todo ataque tem 18% de chance de congelar: perde a vez, e quem quebrar o gelo causa +50%', mods: { chill: .18 } },
 
   // ---------------------------------------------------------------- defesa
   { id: 'moletom-extra', cat: 'def', icon: '🧥', name: 'Moletom Extra', desc: '+25 de vida máxima', mods: { hp: 25 } },
@@ -66,6 +82,10 @@ export const ITEMS = [
   { id: 'extintor', cat: 'def', icon: '🧯', name: 'Extintor de Bolso', desc: 'Imune a queimadura', mods: { burnImmune: true } },
   { id: 'backup', cat: 'def', icon: '💾', name: 'Backup Completo', desc: '+45 de vida máxima, mas −10% de dano', mods: { hp: 45, dmg: -.1 } },
   { id: 'panela-pressao', cat: 'def', icon: '😤', name: 'Panela de Pressão', desc: 'A Fúria enche 60% mais rápido quando leva dano', mods: { rage: .6 } },
+  { id: 'papelao', cat: 'def', icon: '📦', name: 'Armadura de Papelão', desc: 'Entra com 35 de blindagem, que some antes da vida', mods: { barrier: 35 } },
+  { id: 'airbag', cat: 'def', icon: '🎈', name: 'Airbag de Bolso', desc: 'Uma vez por luta, abaixo de 30% de vida: cura 20 e ganha escudo', mods: { airbag: true } },
+  { id: 'raquete', cat: 'def', icon: '🏸', name: 'Raquete de Matar Mosquito', desc: '25% de chance de contra-atacar quem te acerta', mods: { counter: .25 } },
+  { id: 'guarda-chuva', cat: 'def', icon: '☂️', name: 'Guarda-Chuva de Família', desc: 'Todo o seu time em campo recebe 8% menos dano', mods: { teamRed: .08 } },
 
   // ---------------------------------------------------------------- assistência
   { id: 'garrafa', cat: 'sup', icon: '💧', name: 'Garrafa d\'Água', desc: 'Recupera 6 de vida no início de cada turno', mods: { regen: 6 } },
@@ -79,6 +99,11 @@ export const ITEMS = [
   { id: 'sanguessuga', cat: 'sup', icon: '🪱', name: 'Sanguessuga de Estimação', desc: 'Recupera 3 de vida a cada golpe que acerta', mods: { hitHeal: 3 } },
   { id: 'testamento', cat: 'sup', icon: '📜', name: 'Testamento', desc: 'Ao cair, o time ganha +4✦ e o próximo lutador entra com escudo', mods: { legacy: true } },
   { id: 'cronometro', cat: 'sup', icon: '⏱️', name: 'Cronômetro Adiantado', desc: '12% de chance de agir duas vezes no turno', mods: { extraTurn: .12 } },
+  { id: 'megafone', cat: 'sup', icon: '📣', name: 'Megafone do Técnico', desc: 'Todo o seu time em campo causa +10% de dano', mods: { teamDmg: .1 } },
+  { id: 'marmita', cat: 'sup', icon: '🍱', name: 'Marmita da Vó', desc: 'No início da sua vez, cura 5 de todo o seu time em campo', mods: { teamRegen: 5 } },
+  { id: 'benjamim', cat: 'sup', icon: '🔌', name: 'Benjamim Suspeito', desc: 'Golpe básico dá mais +1✦ (no 2x2, +1✦ também pro aliado com menos energia)', mods: { basicCharge: 1 } },
+  { id: 'ima', cat: 'sup', icon: '🧲', name: 'Ímã de Geladeira', desc: 'Cada golpe que acerta tem 25% de chance de roubar 1✦', mods: { pickpocket: .25 } },
+  { id: 'ombro', cat: 'sup', icon: '🤗', name: 'Ombro Amigo', desc: '+15 de vida. No 2x2, ajudar custa 1✦ a menos e quem você levanta volta com mais vida', mods: { hp: 15, helper: true } },
 ];
 
 export const itemById = id => ITEMS.find(i => i.id === id);

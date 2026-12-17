@@ -657,6 +657,9 @@ export const RULES = {
   poisonDmg: 4,        // dano por dose de veneno, por turno
   poisonMax: 5,
   poisonTurns: 3,
+  shatter: 1.5,        // quem acerta um congelado quebra o gelo e causa +50%
+  streakMax: .4,
+  counterPower: 9,     // força do contra-ataque
   rageGain: 170,       // % de fúria ganha ao perder a vida inteira
   rageDmg: .25,        // golpe em fúria: crítico garantido e +25% de dano
 };

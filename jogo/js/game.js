@@ -6,7 +6,10 @@ import { Arena, wait, setTimeScale, THEMES } from './arena.js';
 import { CHARACTERS, BOSSES, ELEMENTS, BEATS, RULES, TEAM_SIZE, COMBOS, baseId, byId, bossById, photoUrl, artReady } from './data.js';
 import { sfx, unlockAudio, isMuted, setMuted } from './sfx.js';
 import { ITEMS, CATEGORIES, MAX_ITEMS, itemById, aggregateMods, addMods, randomLoadout } from './items.js';
+import { CARD_RULES, CARD_KINDS, RARITY, CARDS, cardById, drawCard } from './cards.js';
 import { Net, seededRandom } from './net.js';
+import { createDuo } from './duo.js';
+import { rollChest, openChest, cancelChest, collection, addCards, spendCards } from './chest.js';
 import { CHOICES, ORDER, PRESETS, savedChoice, saveChoice, guessLevel } from './quality.js';
 import { tween } from './util.js';
 
@@ -225,7 +228,9 @@ async function cutin(side, unit, ability) {
   el.querySelector('.cutin-partner').hidden = !partner;
   if (partner) { img2.src = photoUrl(partner); img2.style.objectPosition = partner.cardPos; }
   el.querySelector('small').textContent = partner ? `${unit.char.name} + ${partner.name} · Combo em dupla` : `${unit.char.name} · Golpe supremo`;
-  el.querySelector('strong').textContent = ability.name;
+  const big = el.querySelector('strong');
+  big.textContent = ability.name;
+  big.classList.toggle('is-long', ability.name.length > 26); // Gigatensco e companhia
   el.classList.remove('show');
   void el.offsetWidth;
   el.classList.add('show');
@@ -260,24 +265,34 @@ function buildCollection() {
 }
 
 let demoTimer = 0;
-function showMenu() {
+/* Tira a luta da tela, sem mexer na conexão (o 2x2 volta para a sala). */
+function leaveBattle() {
   setTimeScale(1);
+  cancelChest();
+  duo.cleanup();
   arena.replayView(null);
   $('#replay').hidden = true;
   document.body.classList.remove('replaying');
-  const wasOnline = game.mode === 'online' || net.connected;
   game.run++;
   game.mode = null;
-  if (wasOnline) net.leave();
   hideWaiting();
   arena.clear();
   arena.setMode('menu');
   arena.setTheme(THEMES[Math.floor(Math.random() * THEMES.length)].id);
   document.body.classList.remove('in-battle', 'boss-mode');
-  for (const id of ['#hud', '#screen-end', '#screen-team', '#screen-equip', '#screen-online', '#screen-arena', '#screen-boss', '#quit']) $(id).hidden = true;
-  $('#screen-title').hidden = false;
+  for (const id of ['#hud', '#screen-end', '#screen-team', '#screen-equip', '#screen-online', '#screen-arena', '#screen-boss', '#screen-album', '#quit']) $(id).hidden = true;
   clearBottom();
+  renderDeck();
   $('#log').innerHTML = '';
+}
+
+function showMenu() {
+  leaveBattle();
+  duo.leaveRoom();
+  if (net.connected) net.leave();
+  $('#screen-title').hidden = false;
+  const owned = Object.values(collection()).reduce((t, n) => t + n, 0);
+  $('#album-count').textContent = owned ? `(${owned})` : '';
   buildCollection();
   // dois lutadores de exemplo na arena do menu
   clearTimeout(demoTimer);
@@ -351,7 +366,9 @@ function renderRoomArenas() {
   }
 }
 
-function pickTeam(title, subtitle, { roles = null } = {}) {
+/* `mate` (2x2): { name, ids, onPick, onSync } mostra ao vivo o que o parceiro
+   está escolhendo e conta os combos com as cartas dele. */
+function pickTeam(title, subtitle, { roles = null, size = teamSize, mate = null } = {}) {
   return new Promise(resolve => {
     $('#screen-title').hidden = true;
     $('#screen-team').hidden = false;
@@ -368,13 +385,16 @@ function pickTeam(title, subtitle, { roles = null } = {}) {
         s.classList.toggle('is-picked', i >= 0);
         s.querySelector('.pick-badge').textContent = i < 0 ? '' : roles ? `${i + 1} · ${roles[i]}` : i + 1;
         s.querySelector('.card').setAttribute('aria-pressed', String(i >= 0));
+        const theirs = !!mate?.ids.includes(s.dataset.id);
+        s.classList.toggle('is-mate', theirs);
+        if (theirs) s.dataset.mate = mate.name; else delete s.dataset.mate;
       }
-      ok.disabled = picked.length !== teamSize;
-      const found = teamCombos(picked);
+      ok.disabled = picked.length !== size;
+      const found = teamCombos([...picked, ...(mate?.ids || [])]);
       $('#team-combos').innerHTML = found.length
         ? found.map(c => `<span class="combo-chip">🤝 <b>${c.name}</b> · ${c.pair.map(id => byId(id).name).join(' + ')}</span>`).join('')
         : (picked.length ? '<span class="combo-hint">Dica: monte duplas para liberar combos (veja o verso das cartas).</span>' : '');
-      ok.textContent = picked.length === teamSize ? 'Confirmar time' : `Escolha mais ${teamSize - picked.length}`;
+      ok.textContent = picked.length === size ? 'Confirmar time' : `Escolha mais ${size - picked.length}`;
     };
     for (const c of PLAYABLE) {
       const card = makeCard(c);
@@ -385,20 +405,24 @@ function pickTeam(title, subtitle, { roles = null } = {}) {
       s.append(badge);
       onActivate(card, () => {
         const i = picked.indexOf(c.id);
+        if (i < 0 && mate?.ids.includes(c.id)) { sfx('denied'); toast(`${mate.name} já pegou ${c.name}`); return; }
         if (i >= 0) picked.splice(i, 1);
-        else if (picked.length < teamSize) picked.push(c.id);
+        else if (picked.length < size) picked.push(c.id);
         else { picked.shift(); picked.push(c.id); }
         sfx('card');
         sync();
+        mate?.onPick([...picked]);
       });
       card.addEventListener('pointerenter', () => sfx('hover'));
       grid.append(s);
       slots.push(s);
     }
     sync();
+    if (mate) mate.onSync = sync;
     ok.onclick = () => {
-      if (picked.length !== teamSize) return;
+      if (picked.length !== size) return;
       sfx('click');
+      if (mate) mate.onSync = null;
       $('#screen-team').hidden = true;
       resolve([...picked]);
     };
@@ -430,7 +454,63 @@ function save(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* sem storage */ }
 }
 
+/* ---- cartas na manga: cartas da coleção levadas para esta luta */
+
+let sleevePick = []; // escolhidas na tela de itens
+let reserved = [];   // confirmadas: saem da coleção quando a luta começa
+
+function takeSleeve() {
+  const ids = sleevePick;
+  sleevePick = [];
+  reserved.push(...ids);
+  return ids;
+}
+function spendSleeve() { spendCards(reserved); reserved = []; }
+const validSleeve = ids => (Array.isArray(ids) ? ids : []).filter(id => cardById(id)).slice(0, CARD_RULES.sleeve);
+
+function renderSleeve() {
+  const all = collection();
+  for (const id of reserved) if (all[id]) all[id]--; // o outro jogador do mesmo PC já separou
+  const list = CARDS.filter(c => all[c.id] > 0).sort((a, b) => Object.keys(RARITY).indexOf(b.rarity) - Object.keys(RARITY).indexOf(a.rarity));
+  $('#sleeve').hidden = !list.length;
+  $('#sleeve-hint').textContent = `leve até ${CARD_RULES.sleeve} da sua coleção (${sleevePick.length}/${CARD_RULES.sleeve}) · são gastas quando a luta começa`;
+  const box = $('#sleeve-list');
+  box.innerHTML = '';
+  for (const c of list) {
+    const b = document.createElement('button');
+    const on = sleevePick.filter(x => x === c.id).length;
+    b.type = 'button';
+    b.className = `sleeve-card is-${c.rarity}${on ? ' is-on' : ''}`;
+    b.style.setProperty('--k', CARD_KINDS[c.kind].color);
+    b.setAttribute('aria-pressed', String(!!on));
+    b.title = c.desc;
+    b.innerHTML = `<span>${c.icon}</span><b>${c.name}</b><small>${on ? 'na manga' : `×${all[c.id]}`}</small>`;
+    b.onclick = () => {
+      if (on) sleevePick = sleevePick.filter(x => x !== c.id);
+      else if (sleevePick.length < CARD_RULES.sleeve) sleevePick.push(c.id);
+      else { sfx('denied'); return; }
+      sfx('card');
+      renderSleeve();
+    };
+    box.append(b);
+  }
+}
+
+/* Álbum: todas as cartas, com quantas você tem de cada. */
+function showAlbum() {
+  const all = collection();
+  const kinds = CARDS.filter(c => all[c.id]).length;
+  $('#album-sub').textContent = `${kinds} de ${CARDS.length} descobertas. Vença lutas para abrir baús; as míticas só saem deles.`;
+  const order = [...CARDS].sort((a, b) => !!all[b.id] - !!all[a.id]); // as suas primeiro
+  $('#album').innerHTML = order.map(c => `<div class="album-card is-${c.rarity}${all[c.id] ? '' : ' is-missing'}" style="--k:${CARD_KINDS[c.kind].color}">
+    <span class="album-icon">${all[c.id] ? c.icon : '❔'}</span><b>${all[c.id] ? c.name : '???'}</b><p>${all[c.id] ? c.desc : RARITY[c.rarity].name}</p>${all[c.id] ? `<small>×${all[c.id]}</small>` : ''}</div>`).join('');
+  $('#screen-title').hidden = true;
+  $('#screen-album').hidden = false;
+}
+
 function equipTeam(team, eyebrow, storeKey) {
+  sleevePick = [];
+  renderSleeve();
   return new Promise(resolve => {
     const saved = loadSaved(storeKey);
     const loadout = Object.fromEntries(team.map(id => [id, (saved[id] || []).filter(itemById).slice(0, MAX_ITEMS)]));
@@ -548,6 +628,10 @@ function statusHTML(u) {
   if (!u) return '';
   const st = [];
   if (u.stun) st.push('<span class="status stun">💫 Atordoado</span>');
+  if (u.frozen) st.push(`<span class="status ice" title="Perde a vez. Quem acertar quebra o gelo e causa +${Math.round((RULES.shatter - 1) * 100)}%">❄️ Congelado</span>`);
+  if (u.barrier) st.push(`<span class="status shield" title="Blindagem: some antes da vida">🧱 ${u.barrier}</span>`);
+  if (u.boost) st.push(`<span class="status boost" title="Power-up pronto para o próximo ataque">🃏 ${boostText(u.boost)}</span>`);
+  if (u.streak > 1 && u.mods.streak) st.push(`<span class="status boost">🎰 ×${u.streak}</span>`);
   if (u.burn) st.push(`<span class="status burn">🔥 ${u.burn}</span>`);
   if (u.shield) st.push('<span class="status shield">🛡 Escudo</span>');
   if (u.evade) st.push('<span class="status shield" title="Desvia por completo do próximo ataque">🪝 Gancho</span>');
@@ -565,6 +649,8 @@ function statusHTML(u) {
 }
 
 function renderHUD() {
+  if (game.mode === 'duo') { duo.render(); return; }
+  renderDeck();
   if (game.mode === 'boss') { renderBossHUD(); return; }
   for (const side of [0, 1]) {
     const p = game.players[side];
@@ -637,6 +723,7 @@ function clearBottom() {
   $('#abilities').innerHTML = '';
   setPrompt('');
   choose = null;
+  deckPick = null;
 }
 
 /* ---------------------------------------------------------------- escolhas do jogador */
@@ -693,13 +780,26 @@ function pickCard(side, { cancelable = false } = {}) {
   });
 }
 
-function pickAbility(side) {
+/* `extras` (2x2) troca o botão de trocar carta pelas ajudas da dupla;
+   `canHeal` libera a cura quando um aliado precisa. */
+function pickAbility(side, { extras = null, canHeal = false } = {}) {
   const p = game.players[side];
   const u = p.unit;
-  return new Promise(resolve => {
+  return new Promise(done => {
     const box = $('#abilities');
+    const resolve = value => { deckPick = null; renderDeck(); done(value); };
+    // clicar num power-up do canto direito também é uma escolha
+    deckPick = i => {
+      if (!choose) return;
+      choose = null;
+      sfx('card');
+      box.innerHTML = '';
+      setPrompt('');
+      resolve({ card: i });
+    };
+    renderDeck();
     box.innerHTML = '';
-    setPrompt(game.mode === 'boss' ? `${u.char.name}: escolha um poder` : game.mode === 'cpu' ? 'Escolha um poder' : `${p.name}: escolha um poder`);
+    setPrompt(game.mode === 'boss' || game.mode === 'duo' ? `${u.char.name}: escolha um poder` : game.mode === 'cpu' ? 'Escolha um poder' : `${p.name}: escolha um poder`);
     u.char.abilities.forEach((a, i) => {
       const b = document.createElement('button');
       b.className = `ability${a.ult ? ' is-ult' : ''}`;
@@ -712,7 +812,7 @@ function pickAbility(side) {
         <span class="ability-head"><span class="ability-name">${a.name}</span>${costHTML(cost)}</span>
         <span class="ability-desc">${a.desc}</span>
         <kbd class="ability-key">${i + 1}</kbd>`;
-      const fullHp = a.kind === 'heal' && u.hp >= u.maxHp;
+      const fullHp = a.kind === 'heal' && u.hp >= u.maxHp && !canHeal;
       const maxed = a.kind === 'buff' && u.buffs >= a.max;
       b.disabled = cost > p.energy || (fullHp && !(a.cleanse && ailing(u))) || maxed;
       if (cost > p.energy) b.title = `Precisa de ${cost}✦ de energia`;
@@ -754,6 +854,18 @@ function pickAbility(side) {
       });
       box.append(b);
     }
+    for (const x of extras || []) {
+      const b = optionButton(x);
+      b.addEventListener('click', () => {
+        if (!choose) return;
+        choose = null;
+        sfx('click');
+        box.innerHTML = '';
+        setPrompt('');
+        resolve(x.value);
+      });
+      box.append(b);
+    }
     // trocar de carta: gasta o turno; quem entra causa menos dano no próximo golpe
     const sw = document.createElement('button');
     sw.className = 'ability is-swap';
@@ -766,7 +878,7 @@ function pickAbility(side) {
       <kbd class="ability-key">5</kbd>`;
     sw.disabled = p.hand.length === 0;
     if (sw.disabled) sw.title = 'Não sobrou ninguém na mão';
-    if (game.mode === 'boss') sw.hidden = true; // na batalha de boss o time inteiro já está em campo
+    if (game.mode === 'boss' || extras) sw.hidden = true; // na batalha de boss o time inteiro já está em campo
     sw.addEventListener('click', () => {
       if (!choose) return;
       choose = null;
@@ -778,6 +890,22 @@ function pickAbility(side) {
     box.append(sw);
     choose = i => { const b = box.querySelectorAll('.ability:not([hidden])')[i]; if (b && !b.disabled) b.click(); };
   });
+}
+
+/* Botão de ação avulso, com a mesma cara dos poderes. */
+function optionButton({ tag, name, desc, cost, disabled, title, cls = '', color = 'var(--violet)' }) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = `ability ${cls}`;
+  b.style.setProperty('--c', color);
+  b.innerHTML = `
+    <span class="ability-tag">${tag}</span>
+    <span class="ability-head"><span class="ability-name">${name}</span>${typeof cost === 'number' ? costHTML(cost) : cost ? `<span class="cost free">${cost}</span>` : ''}</span>
+    <span class="ability-desc">${desc}</span>`;
+  b.disabled = !!disabled;
+  if (title) b.title = title;
+  b.addEventListener('pointerenter', () => { if (!b.disabled) sfx('hover'); });
+  return b;
 }
 
 addEventListener('keydown', e => {
@@ -796,6 +924,8 @@ function makeUnit(c, items = []) {
     stun: 0, burn: 0, burnDmg: 0, shield: 0, cauterized: 0, swapPenalty: 0, firstStrike: !!mods.firstStrike, lifeUsed: false,
     size: 1, shrunk: 0, grown: 0, buffs: 0,
     evade: 0, rage: 0, poison: null, doom: null, history: [],
+    frozen: 0, barrier: mods.barrier || 0, boost: null, again: false, streak: 0, airbagUsed: false, bracing: 0,
+    squad: null, dealt: 0, healed: 0,
   };
 }
 
@@ -826,7 +956,12 @@ function addPoison(side, u, stacks) {
 /* Fúria: enche ao levar dano; cheia, o próximo ataque é crítico e mais forte. */
 function gainRage(side, u, dealt) {
   if (u.char.boss || u.hp <= 0 || u.rage >= 100) return;
-  u.rage = Math.min(100, u.rage + (dealt / u.maxHp) * RULES.rageGain * (1 + (u.mods.rage || 0)));
+  addRage(side, u, (dealt / u.maxHp) * RULES.rageGain * (1 + (u.mods.rage || 0)));
+}
+
+function addRage(side, u, amount) {
+  if (u.char.boss || u.rage >= 100) return;
+  u.rage = Math.min(100, u.rage + amount);
   if (u.rage < 100) return;
   arena.fighters[side]?.setFury(true);
   arena.popText(side, 'FÚRIA! 😡', 'crit');
@@ -874,11 +1009,289 @@ async function banish(side, u, fx, run) {
   }
 }
 
+/* ---- gelo, blindagem, auras e contra-ataque */
+
+/* Soma de uma aura (Megafone, Guarda-Chuva…) de quem está em campo no time. */
+function aura(u, key) {
+  const team = u.squad ? u.squad.filter(e => !e.dead && e.unit.hp > 0).map(e => e.unit) : [u];
+  return Math.min(.3, team.reduce((t, x) => t + (x.mods[key] || 0), 0));
+}
+
+/* Roda fn para cada um do time em campo, com ele em foco (textos e efeitos). */
+function eachInField(side, u, fn) {
+  if (!u.squad) { fn(u); return; }
+  const me = u.squad.find(e => e.unit === u);
+  for (const e of u.squad) {
+    if (e.dead || e.unit.hp <= 0) continue;
+    focusOn(side, e);
+    fn(e.unit, e);
+  }
+  if (me) focusOn(side, me);
+}
+
+function freezeUnit(side, u) {
+  if (u.mods.stunImmune) { arena.popText(side, 'Imune! 🧬', 'info'); return; }
+  if (u.frozen) return;
+  u.frozen = 1;
+  arena.fighters[side]?.setFrozen(true);
+  arena.popText(side, 'Congelou! ❄️', 'warn');
+  log(`<b>${u.char.name}</b> congelou: perde a vez, mas quem acertar quebra o gelo e causa mais dano.`);
+}
+
+function thaw(side, u) {
+  if (!u.frozen) return;
+  u.frozen = 0;
+  arena.fighters[side]?.setFrozen(false);
+}
+
+/* Airbag de Bolso: uma vez por luta, quando a vida fica baixa. */
+function popAirbag(side, u) {
+  if (!u.mods.airbag || u.airbagUsed || u.hp <= 0 || u.hp / u.maxHp >= .3) return;
+  u.airbagUsed = true;
+  healUnit(side, u, 20);
+  u.shield = 2;
+  arena.fighters[side]?.setShield(true);
+  sfx('boing');
+  arena.popText(side, 'Airbag! 🎈', 'super');
+  log(`O airbag de <b>${u.char.name}</b> disparou: +20 de vida e escudo.`);
+}
+
+/* Raquete: quem levou o golpe corre lá e devolve. */
+async function counterAttack(side, u, foeSide, foe, run) {
+  arena.popText(side, 'Contra-ataque! 🏸', 'super');
+  log(`<b>${u.char.name}</b> revidou em cima de <b>${foe.char.name}</b>!`);
+  const a = { id: 'contra', name: 'Contra-ataque', cost: 1, kind: 'attack', power: RULES.counterPower, vfx: 'punch' };
+  game.focusBonus = 0;
+  await arena.play(a, side, foeSide, () => {
+    if (run !== game.run || foe.hp <= 0) return;
+    const r = damage(u, foe, a, { shielded: foe.shield > 0 });
+    if (r.dodged) { arena.popText(foeSide, 'Esquivou! 👟', 'info'); return; }
+    const dealt = hurtUnit(foeSide, foe, r.dmg);
+    u.dealt += dealt;
+    arena.popText(foeSide, `-${r.dmg}`, r.crit ? 'crit' : '');
+    arena.hurt(foeSide, 1);
+    sfx('hit');
+    thaw(foeSide, foe);
+    renderHUD();
+  });
+  check(run);
+  if (foe.hp <= 0) game.finalBlow = { side, targetSide: foeSide, ability: a, targetChar: foe.char, casterChar: u.char };
+  await wait(250); check(run);
+}
+
+/* ---- cartas de power-up */
+
+const boostText = b => [
+  b.dmg && `+${Math.round(b.dmg * 100)}%`, b.flat && `+${b.flat}`, b.crit && (b.crit >= 1 ? 'crítico' : `crít. +${Math.round(b.crit * 100)}%`),
+  b.pierce && 'perfura', b.lifesteal && 'vampiro', b.on && 'efeito',
+].filter(Boolean).join(' ');
+
+const newDeck = () => ({ cards: [], played: 0 });
+
+function deal(deck, n = 1) {
+  for (let i = 0; i < n && deck.cards.length < CARD_RULES.max; i++) deck.cards.push(drawCard(rng));
+}
+
+/* De quem é a mão de cartas mostrada no canto direito. */
+function myDeck() {
+  if (game.mode === 'duo') return duo.myDeck();
+  if (!game.players) return null;
+  if (game.mode === 'pvp') return game.players[game.turn ?? 0].deck;
+  return game.players[game.mySide ?? 0].deck;
+}
+
+let deckPick = null; // resolve a escolha quando clicam num power-up
+
+function powerCardHTML(card) {
+  return `<span class="pu-icon">${card.icon}</span><b class="pu-name">${card.name}</b>
+    <span class="pu-info"><em>${CARD_KINDS[card.kind].name} · ${RARITY[card.rarity].name}</em>${card.desc}</span>`;
+}
+
+function renderDeck() {
+  const box = $('#deck');
+  const deck = game.over ? null : myDeck();
+  box.hidden = !deck;
+  if (!deck) return;
+  const open = !!deckPick && deck.played < CARD_RULES.perTurn;
+  const key = `${deck.cards.join()}|${open}|${deck.played}|${!!deckPick}`;
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.classList.toggle('is-open', open);
+  $('#deck-count').textContent = deckPick ? (open ? `Jogue até ${CARD_RULES.perTurn - deck.played}` : 'Limite da vez') : `${deck.cards.length}/${CARD_RULES.max}`;
+  const list = $('#deck-cards');
+  const old = new Map([...list.children].map(el => [el.dataset.slot, el]));
+  list.innerHTML = '';
+  deck.cards.forEach((id, i) => {
+    const card = cardById(id);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `pu is-${card.rarity}`;
+    b.dataset.slot = `${i}:${id}`;
+    b.dataset.id = id;
+    if (old.has(b.dataset.slot)) b.style.animation = 'none';
+    b.style.setProperty('--k', CARD_KINDS[card.kind].color);
+    b.setAttribute('aria-label', `${card.name}: ${card.desc}`);
+    b.setAttribute('aria-disabled', String(!open));
+    b.innerHTML = powerCardHTML(card);
+    b.addEventListener('pointerenter', () => sfx('hover'));
+    b.addEventListener('click', () => { if (open && deckPick) deckPick(i); else sfx('denied'); });
+    list.append(b);
+  });
+}
+
+/* Mostra a carta jogada no meio da tela, para todo mundo ler. */
+async function showPowerCard(card, who, side) {
+  const el = document.createElement('div');
+  el.className = `pu pu-reveal is-${card.rarity}${side ? ' from-right' : ''}`;
+  el.style.setProperty('--k', CARD_KINDS[card.kind].color);
+  el.innerHTML = `${powerCardHTML(card)}<small class="pu-who">${who}</small>`;
+  document.body.append(el);
+  sfx(card.rarity === 'lendaria' || card.rarity === 'epica' ? 'summon' : 'card');
+  await wait(card.rarity === 'lendaria' ? 1300 : 950);
+  el.classList.add('is-out');
+  setTimeout(() => el.remove(), 350);
+}
+
+/* Efeitos ruins de cartas (e os extras de um ataque turbinado) no alvo em foco. */
+function afflict(side, u, fx) {
+  const f = arena.fighters[side];
+  if (fx.dmg) {
+    const dealt = hurtUnit(side, u, Math.min(fx.dmg, u.hp + u.barrier - 1)); // carta não derruba ninguém
+    arena.popText(side, `-${dealt || fx.dmg}`);
+    arena.hurt(side, .8);
+    sfx('hit');
+  }
+  if (fx.sap) {
+    const p = game.players[side], lost = Math.min(p.energy, fx.sap);
+    p.energy -= lost;
+    if (lost) arena.popText(side, `−${lost}✦`, 'warn');
+  }
+  if (fx.weaken) { u.weakened = Math.max(u.weakened || 0, fx.weaken); arena.popText(side, `−${Math.round(fx.weaken * 100)}% no próximo golpe`, 'warn'); }
+  if (fx.poison) addPoison(side, u, fx.poison);
+  if (fx.burn) {
+    if (u.mods.burnImmune) arena.popText(side, 'Imune! 🧯', 'info');
+    else {
+      u.burn = Math.max(u.burn, fx.burn.turns); u.burnDmg = Math.max(u.burnDmg, fx.burn.dmg);
+      if (f) f.burning = true;
+      arena.popText(side, 'Queimando!', 'warn');
+    }
+  }
+  if (fx.doom && (!u.doom || fx.doom.dmg >= u.doom.dmg)) { u.doom = { ...fx.doom }; arena.popText(side, `⏳ ${fx.doom.turns} turnos`, 'warn'); }
+  const luck = u.char.boss ? .5 : 1;
+  if (fx.stun) {
+    const ok = rng() < fx.stun * luck;
+    if (u.mods.stunImmune) arena.popText(side, 'Imune! 🧬', 'info');
+    else if (!ok) arena.popText(side, 'Escapou!', 'info');
+    else {
+      u.stun = 1;
+      f?.setStunned(true);
+      sfx('stun');
+      arena.popText(side, 'Atordoado!', 'warn');
+      log(`<b>${u.char.name}</b> ficou atordoado!`);
+    }
+  }
+  if (fx.chill) {
+    if (rng() < fx.chill * luck) freezeUnit(side, u); else arena.popText(side, 'Não congelou', 'info');
+  }
+}
+
+/* Efeito de uma carta em quem está em foco nesse lado. */
+function applyCard(side, u, fx) {
+  const p = game.players[side];
+  if (fx.boost) {
+    const b = fx.boost, old = u.boost || {};
+    // duas cartas no mesmo golpe somam
+    u.boost = { ...old };
+    for (const k of ['dmg', 'flat', 'crit', 'pierce', 'lifesteal']) if (b[k]) u.boost[k] = (old[k] || 0) + b[k];
+    if (b.on) u.boost.on = { ...old.on, ...b.on };
+    arena.popText(side, `🃏 ${boostText(b)}`, 'super');
+    sfx('charge');
+  }
+  if (fx.again) { u.again = true; arena.popText(side, 'Vai agir de novo ⏩', 'super'); }
+  if (fx.cleanse) cleanse(side, u);
+  if (fx.heal || fx.healPct) {
+    const h = healUnit(side, u, (fx.heal || 0) + (fx.healPct || 0) * u.maxHp);
+    if (h) { sfx('heal'); const f = arena.fighters[side]; if (f) arena.playHeal(f, ['+', '🃏']); }
+  }
+  if (fx.shield) { u.shield = 2; arena.fighters[side]?.setShield(true); arena.popText(side, 'Escudo!', 'info'); sfx('shield'); }
+  if (fx.barrier) { u.barrier += fx.barrier; arena.popText(side, `+${fx.barrier} 🧱`, 'info'); sfx('shield'); }
+  if (fx.evade) { u.evade = 2; arena.popText(side, 'Vai desviar! 🫥', 'info'); }
+  if (fx.energy) { p.energy = Math.min(RULES.maxEnergy, p.energy + fx.energy); arena.popText(side, `+${fx.energy}✦`, 'info'); }
+  if (fx.atk) { u.atk += fx.atk; arena.popText(side, `+${fx.atk} ATK`, 'super'); }
+  if (fx.def) { u.def += fx.def; arena.popText(side, `+${fx.def} DEF`, 'info'); }
+  if (fx.rage) addRage(side, u, fx.rage);
+  if (fx.selfDmg) {
+    const dealt = hurtUnit(side, u, Math.min(fx.selfDmg, u.hp + u.barrier - 1));
+    arena.popText(side, `-${dealt}`);
+    arena.hurt(side, .5);
+  }
+}
+
+/* Joga a carta `i` de um baralho. Quem recebe já está em foco nos dois lados
+   (no 2x2, duo.js escolhe antes). Não gasta a vez. */
+async function playPowerCard(side, deck, i, run, { who = game.players[side].name, foeDeck = game.players[1 - side].deck } = {}) {
+  const card = cardById(deck.cards[i]);
+  if (!card || deck.played >= CARD_RULES.perTurn) throw new Error('Carta inválida.');
+  deck.cards.splice(i, 1);
+  deck.played++;
+  renderHUD();
+  log(`<b>${who}</b> jogou ${card.icon} <b>${card.name}</b>.`);
+  await showPowerCard(card, who, side); check(run);
+  const { fx } = card, u = game.players[side].unit, foeSide = 1 - side, foe = game.players[foeSide].unit;
+  const color = CARD_KINDS[card.kind].color;
+  const at = arena.fighters[card.target === 'foe' ? foeSide : side];
+  if (at) {
+    arena.particles.burst(at.chest(), 90, { speed: 5, colors: [color, '#ffffff'], size: .13, life: .8, drag: 2.2 });
+    arena.shockwave(at.feet(), color, 3.2);
+  }
+  if (card.target === 'team') eachInField(side, u, x => applyCard(side, x, fx));
+  else if (card.target === 'foe') {
+    if (fx.foe) afflict(foeSide, foe, fx.foe);
+    if (fx.drain) {
+      const me = game.players[side], them = game.players[foeSide];
+      const taken = foe.char.boss ? fx.drain : Math.min(them.energy, fx.drain);
+      if (!foe.char.boss) them.energy -= taken;
+      me.energy = Math.min(RULES.maxEnergy, me.energy + taken);
+      arena.popText(foeSide, `−${taken}✦`, 'warn');
+      arena.popText(side, `+${taken}✦`, 'info');
+    }
+    if (fx.steal) {
+      if (foeDeck?.cards.length) {
+        const [taken] = foeDeck.cards.splice(Math.floor(rng() * foeDeck.cards.length), 1);
+        deck.cards.push(taken);
+        log(`<b>${who}</b> levou ${cardById(taken).icon} <b>${cardById(taken).name}</b>.`);
+      } else deal(deck, 1); // não tinha o que roubar: compra uma
+    }
+  } else applyCard(side, u, fx);
+  if (fx.redraw) { const n = deck.cards.length; deck.cards.length = 0; deal(deck, Math.max(1, n)); }
+  if (fx.draw) deal(deck, fx.draw);
+  renderHUD();
+  await wait(450); check(run);
+}
+
+/* Qual carta a CPU jogaria agora (−1 = nenhuma). */
+function cpuCard(deck, u, foe, energy) {
+  if (deck.played >= CARD_RULES.perTurn) return -1;
+  const hp = u.hp / u.maxHp;
+  return deck.cards.findIndex(id => {
+    const { kind, fx } = cardById(id);
+    if (fx.heal || fx.healPct) return hp < .65 && !u.cauterized && Math.random() < .85;
+    if (fx.cleanse) return ailing(u);
+    if (kind === 'dano') return !u.boost && Math.random() < .5;
+    if (fx.evade || fx.shield) return !u.evade && !u.shield && hp < .8 && Math.random() < .5;
+    if (fx.energy) return energy <= RULES.maxEnergy - fx.energy && Math.random() < .7;
+    if (fx.foe?.stun || fx.foe?.chill) return !foe.stun && !foe.frozen && Math.random() < .6;
+    if (fx.redraw) return deck.cards.length >= 4 && Math.random() < .2;
+    return Math.random() < .5;
+  });
+}
+
 /* Ação extra no mesmo turno (Sem Freio, Hora Extra, Cronômetro). */
 function extraAction(side, done) {
   const u = game.players[side].unit, foe = game.players[1 - side].unit;
-  if (done >= RULES.extraTurnMax || !u?.mods.extraTurn || u.hp <= 0 || !foe || foe.hp <= 0) return false;
-  if (rng() >= u.mods.extraTurn) return false;
+  if (!u || u.hp <= 0 || !foe || foe.hp <= 0) return false;
+  if (u.again) u.again = false; // carta Só Mais Uma
+  else if (done >= RULES.extraTurnMax || !u.mods.extraTurn || rng() >= u.mods.extraTurn) return false;
   sfx('turn');
   arena.popText(side, 'Age de novo! ⏩', 'super');
   log(`<b>${u.char.name}</b> foi rápido e vai agir de novo!`);
@@ -900,7 +1313,7 @@ async function revenge(side, u, run) {
   await wait(500); check(run);
 }
 
-const costOf = (u, a) => (!a.cost ? 0 : Math.max(1, a.cost - (u.mods.discount || 0)));
+const costOf = (u, a) => (!a.cost ? 0 : Math.max(1, a.cost - (u.mods.discount || 0) - (game.event?.discount || 0)));
 
 const hunting = (att, def) => att.char.hunts?.element === def.char.element;
 
@@ -926,9 +1339,18 @@ function baseElementMult(att, def) {
 function damage(att, def, ability, { shielded = false, random = true } = {}) {
   const m = att.mods, dm = def.mods;
   const hits = ability.hits || 1;
-  const base = Math.max(2, ability.power * att.atk / 12 - def.def * .6 / hits);
+  const boost = att.boost || {};
+  const pierce = Math.min(1, (m.pierce || 0) + (boost.pierce || 0));
+  const base = Math.max(2, ability.power * att.atk / 12 - def.def * .6 * (1 - pierce) / hits) + (boost.flat || 0) / hits;
   const eff = elementMult(att, def);
-  let mult = 1 + (m.dmg || 0);
+  let mult = 1 + (m.dmg || 0) + aura(att, 'teamDmg');
+  mult *= 1 + (boost.dmg || 0);
+  if (m.grudge) mult *= 1 + m.grudge * (1 - att.hp / att.maxHp);
+  if (m.streak) mult *= 1 + Math.min(RULES.streakMax, m.streak * att.streak);
+  if (def.frozen) mult *= RULES.shatter;
+  if (game.focusBonus) mult *= 1 + game.focusBonus; // 2x2: o time bateu no mesmo alvo
+  if (game.event?.dmg) mult *= 1 + game.event.dmg;
+  if (game.overtime) mult *= 1 + game.overtime;
   if (ability.cost === 0) mult *= 1 + (m.basic || 0);
   if (ability.ult) mult *= 1 + (m.ult || 0);
   if (def.hp / def.maxHp < .35) mult *= 1 + (m.execute || 0);
@@ -938,13 +1360,14 @@ function damage(att, def, ability, { shielded = false, random = true } = {}) {
   if (att.weakened) mult *= 1 - att.weakened; // levou a onda do EconoGui
   const raging = att.rage >= 100;
   if (raging) mult *= 1 + RULES.rageDmg;
-  const critChance = raging ? 1 : RULES.critChance + (m.crit || 0);
+  const critChance = raging ? 1 : RULES.critChance + (m.crit || 0) + (boost.crit || 0);
   const critMult = RULES.critMult + (m.critMult || 0);
   const crit = random && rng() < critChance;
   const doubled = random && rng() < (m.double || 0);
   // ninguém escapa do caçador; cauterizado também não esquiva
-  const dodged = random && att !== def && !hunting(att, def) && !def.cauterized && rng() < (dm.dodge || 0);
-  let dmg = base * eff * mult * (1 - (dm.reduction || 0));
+  const dodged = random && att !== def && !hunting(att, def) && !def.cauterized && rng() < (dm.dodge || 0) + (game.event?.dodge || 0);
+  let dmg = base * eff * mult * (1 - Math.min(.75, (dm.reduction || 0) + aura(def, 'teamRed')));
+  if (def.bracing) dmg *= def.bracing; // dando cobertura
   dmg *= random ? roll(.9, 1.1) * (crit ? critMult : 1) * (doubled ? 2 : 1)
     : (1 + critChance * (critMult - 1)) * (1 + (m.double || 0)) * (1 - (dm.dodge || 0));
   if (shielded) dmg *= RULES.shieldFactor;
@@ -953,6 +1376,13 @@ function damage(att, def, ability, { shielded = false, random = true } = {}) {
 
 /* Tira vida respeitando o Gato de Sete Vidas. Devolve o dano real. */
 function hurtUnit(side, unit, amount) {
+  if (unit.barrier > 0) { // a blindagem some antes da vida
+    const soaked = Math.min(unit.barrier, amount);
+    unit.barrier -= soaked;
+    amount -= soaked;
+    arena.popText(side, unit.barrier ? `🧱 −${soaked}` : '🧱 Quebrou!', 'info');
+    if (amount <= 0) return 0;
+  }
   let dmg = Math.min(amount, unit.hp);
   if (amount >= unit.hp && unit.mods.extraLife && !unit.lifeUsed) {
     unit.lifeUsed = true;
@@ -969,7 +1399,7 @@ function hurtUnit(side, unit, amount) {
 
 function healUnit(side, unit, amount) {
   if (unit.cauterized > 0) { arena.popText(side, 'Cauterizado! 🔥', 'warn'); return 0; }
-  const h = Math.min(Math.round(amount), unit.maxHp - unit.hp);
+  const h = Math.min(Math.round(amount * (game.event?.heal ?? 1)), unit.maxHp - unit.hp);
   if (h > 0) { unit.hp += h; arena.popText(side, `+${h}`, 'heal'); }
   return h;
 }
@@ -993,16 +1423,18 @@ const validLoadout = (team, lo) => Object.fromEntries(team.map(id => [
   id, [...new Set((lo?.[id] || []).filter(x => itemById(x)))].slice(0, MAX_ITEMS),
 ]));
 
-async function startGame(mode, online = null) {
+/* Limpa tudo e prepara uma luta nova. Com `seed`, o sorteio é igual em todas as telas. */
+function beginBattle(mode, { seed = null, ...extra } = {}) {
   unlockAudio();
   sfx('click');
   clearTimeout(demoTimer);
   hideWaiting();
+  cancelChest();
+  duo.cleanup();
+  reserved = [];
   const run = ++game.run;
-  const me = online?.mySide ?? 0;
-  game = { run, mode, mySide: me, friend: online?.friend };
-  document.body.classList.remove('boss-mode');
-  rng = online ? seededRandom(online.seed) : Math.random;
+  game = { run, mode, mySide: 0, ...extra };
+  rng = seed == null ? Math.random : seededRandom(seed);
   setTimeScale(1);
   arena.replayView(null);
   arena.clear();
@@ -1010,6 +1442,13 @@ async function startGame(mode, online = null) {
   $('#screen-end').hidden = true;
   $('#quit').hidden = false;
   document.body.classList.add('in-battle');
+  document.body.classList.toggle('boss-mode', mode === 'boss');
+  return run;
+}
+
+async function startGame(mode, online = null) {
+  const me = online?.mySide ?? 0;
+  const run = beginBattle(mode, { seed: online?.seed, mySide: me, friend: online?.friend });
 
   try {
     // arena: no online quem decide é o anfitrião (vem na mensagem de início)
@@ -1024,6 +1463,7 @@ async function startGame(mode, online = null) {
         : ['Jogador 1', 'Jogador 2'];
     const teams = [];
     const loadouts = [];
+    const sleeves = [[], []];
     if (mode === 'online') {
       const other = 1 - me;
       teams[me] = await pickTeam(`Escolha ${teamSize} cartas`, `X1 contra ${online.friend} · monte seu time`);
@@ -1033,8 +1473,11 @@ async function startGame(mode, online = null) {
       check(run);
       loadouts[me] = await equipTeam(teams[me], `X1 contra ${online.friend}`, 'duelo-itens-p1');
       check(run);
-      net.send({ t: 'equip', loadout: loadouts[me] });
-      loadouts[other] = validLoadout(teams[other], (await fromFriend('equip', `${online.friend} está equipando os itens…`, run)).loadout);
+      sleeves[me] = takeSleeve();
+      net.send({ t: 'equip', loadout: loadouts[me], cards: sleeves[me] });
+      const theirs = await fromFriend('equip', `${online.friend} está equipando os itens…`, run);
+      loadouts[other] = validLoadout(teams[other], theirs.loadout);
+      sleeves[other] = validSleeve(theirs.cards);
       check(run);
     } else {
       teams[0] = await pickTeam(`Escolha ${teamSize} cartas`, mode === 'cpu' ? 'Monte seu time' : 'Jogador 1 · monte seu time');
@@ -1043,19 +1486,23 @@ async function startGame(mode, online = null) {
       check(run);
       loadouts[0] = await equipTeam(teams[0], mode === 'cpu' ? 'Seu time' : 'Jogador 1', 'duelo-itens-p1');
       check(run);
+      sleeves[0] = takeSleeve();
       loadouts[1] = mode === 'cpu'
         ? Object.fromEntries(teams[1].map(id => [id, randomLoadout()]))
         : await equipTeam(teams[1], 'Jogador 2', 'duelo-itens-p2');
       check(run);
+      if (mode === 'pvp') sleeves[1] = takeSleeve();
     }
 
     Object.assign(game, {
       turn: null, turnCount: 0, over: false,
       players: [0, 1].map(i => ({
         name: names[i], isCPU: mode === 'cpu' && i === 1, isRemote: mode === 'online' && i !== me,
-        hand: teams[i], loadout: loadouts[i], unit: null, benched: {}, energy: RULES.startEnergy, defeated: 0, pendingShield: false,
+        hand: teams[i], loadout: loadouts[i], unit: null, benched: {}, energy: RULES.startEnergy, defeated: 0, pendingShield: false, deck: newDeck(),
       })),
     });
+    game.players.forEach((p, i) => { p.deck.cards.push(...sleeves[i]); deal(p.deck, CARD_RULES.start); });
+    spendSleeve();
     $('#hud').hidden = false;
     $('#log').innerHTML = '';
     clearBottom();
@@ -1153,6 +1600,8 @@ async function takeTurn(side, run) {
   game.turn = side;
   game.turnCount++;
   p.energy = Math.min(RULES.maxEnergy, p.energy + RULES.energyPerTurn + (u.mods.energyPerTurn || 0));
+  p.deck.played = 0;
+  deal(p.deck, 1);
   renderHUD();
   sfx('turn');
   await wait(450); check(run);
@@ -1172,8 +1621,13 @@ async function chooseAndAct(side, run) {
   let ability;
   if (p.isRemote) {
     setPrompt(`${p.name} está escolhendo um poder…`);
-    const msg = await net.expect('ability');
+    let msg = await net.expect('ability');
     check(run);
+    while (msg.card != null) {
+      await playPowerCard(side, p.deck, msg.card, run);
+      msg = await net.expect('ability');
+      check(run);
+    }
     setPrompt('');
     if (msg.swap) {
       if (!p.hand.includes(msg.swap)) throw new Error('Troca inválida recebida do amigo.');
@@ -1188,11 +1642,17 @@ async function chooseAndAct(side, run) {
     setPrompt('');
     const swapTo = cpuSwapChoice(side);
     if (swapTo) { await swapUnit(side, swapTo, null, run); return 'swapped'; }
+    for (let i; (i = cpuCard(p.deck, u, game.players[1 - side].unit, p.energy)) >= 0;) await playPowerCard(side, p.deck, i, run);
     ability = cpuChoose(side);
   } else {
     for (;;) {
       const choice = await pickAbility(side);
       check(run);
+      if (choice.card != null) {
+        if (game.mode === 'online') net.send({ t: 'ability', card: choice.card });
+        await playPowerCard(side, p.deck, choice.card, run);
+        continue;
+      }
       if (!choice.swap) { ability = choice; break; }
       const picked = await pickCard(side, { cancelable: true });
       check(run);
@@ -1224,6 +1684,11 @@ async function upkeep(side, u, f, run) {
     log(`<b>${u.char.name}</b> bebeu água e recuperou ${h} de vida.`);
     renderHUD();
     await wait(500); check(run);
+  }
+  if (u.mods.teamRegen && !cauterized) {
+    eachInField(side, u, x => { if (x.hp < x.maxHp) healUnit(side, x, u.mods.teamRegen); });
+    renderHUD();
+    await wait(400); check(run);
   }
 
   if (u.burn > 0) {
@@ -1299,7 +1764,16 @@ async function upkeep(side, u, f, run) {
     arena.popText(side, 'Atordoado!', 'warn');
     log(`<b>${u.char.name}</b> está atordoado e perdeu a vez.`);
     renderHUD();
+    thaw(side, u); // não perde duas vezes seguidas
     await wait(1100); check(run);
+    return 'stunned';
+  }
+  if (u.frozen) {
+    thaw(side, u);
+    arena.popText(side, 'Descongelou ❄️', 'warn');
+    log(`<b>${u.char.name}</b> passou a vez derretendo.`);
+    renderHUD();
+    await wait(1000); check(run);
     return 'stunned';
   }
   return 'ok';
@@ -1311,7 +1785,7 @@ async function swapUnit(side, id, cardEl, run, forced = false) {
   const p = game.players[side];
   const old = p.unit;
   const next = byId(id);
-  Object.assign(old, { stun: 0, burn: 0, burnDmg: 0, shield: 0, cauterized: 0, swapPenalty: 0, weakened: 0, printer: null, poison: null, doom: null, evade: 0 });
+  Object.assign(old, { stun: 0, burn: 0, burnDmg: 0, shield: 0, cauterized: 0, swapPenalty: 0, weakened: 0, printer: null, poison: null, doom: null, evade: 0, frozen: 0, streak: 0 });
   arena.removePrinter(side);
   p.benched[old.char.id] = old;
   p.hand.push(old.char.id);
@@ -1352,8 +1826,10 @@ async function actGamble(side, a, run) {
       if (target.evade) { target.evade = 0; swingPast(targetSide, target); renderHUD(); return; }
       const big = damage(u, target, { ...a, power: a.bigPower }, { shielded: target.shield > 0 });
       // chefes não caem de uma vez: o hit kill vira dano dobrado
-      const amount = outcome === 'kill' ? (target.char.boss ? big.dmg * 2 : target.hp) : big.dmg;
+      const amount = outcome === 'kill' ? (target.char.boss ? big.dmg * 2 : target.hp + target.barrier) : big.dmg;
       const dealt = hurtUnit(targetSide, target, amount);
+      u.dealt += dealt;
+      thaw(targetSide, target);
       arena.popText(targetSide, `-${dealt}`, 'crit mega');
       arena.hurt(targetSide, outcome === 'kill' ? 2.6 : 1.6);
       sfx('crit');
@@ -1372,18 +1848,22 @@ async function actGamble(side, a, run) {
   });
   check(run);
   log(`Conclusão de <b>${u.char.name}</b>: ${GAMBLE_TEXT[outcome]}`);
-  u.firstStrike = false; u.swapPenalty = 0; u.weakened = 0;
+  u.firstStrike = false; u.swapPenalty = 0; u.weakened = 0; u.boost = null;
   spendRage(side, u);
   if (target.hp <= 0) game.finalBlow = { side, targetSide, ability: { ...a, outcome }, targetChar: target.char, casterChar: u.char };
   renderHUD();
   await wait(650); check(run);
 }
 
-async function act(side, a, run) {
+/* Executa um poder. `ally` (2x2): a cura ou o escudo vai para esse aliado.
+   `free`: não mexe na energia (Quebradeira Geral). */
+async function act(side, a, run, { ally = null, free = false } = {}) {
   const me = game.players[side];
   const u = me.unit;
-  me.energy -= costOf(u, a);
-  if (a.cost === 0) me.energy = Math.min(RULES.maxEnergy, me.energy + RULES.basicRefund);
+  if (!free) {
+    me.energy -= costOf(u, a);
+    if (a.cost === 0) me.energy = Math.min(RULES.maxEnergy, me.energy + RULES.basicRefund + (u.mods.basicCharge || 0));
+  }
   renderHUD();
   log(`<b>${u.char.name}</b> usou <b>${a.name}</b>.`);
   if (a.ult) { await cutin(side, u, a); check(run); }
@@ -1404,15 +1884,26 @@ async function act(side, a, run) {
   const hits = a.hits || 1;
   let landed = false;
   let totalDealt = 0;
+  let shattered = false;
+  const self = ally && u.squad.find(e => e.unit === u); // para devolver o foco depois
 
-  await arena.play(a, side, targetSide, i => {
+  await arena.play(ally ? { ...a, on: ally.fighter } : a, side, targetSide, i => {
     if (run !== game.run) return;
     if (a.kind === 'heal') {
+      const who = ally?.unit ?? u;
+      if (ally) focusOn(side, ally);
       // Rebobinar devolve a maior vida dos últimos turnos (o bônus de cura não entra)
-      const want = a.rewind ? Math.max(a.power, Math.max(...u.history, 0) - u.hp) : a.power * (1 + (u.mods.healBonus || 0));
-      if (a.cleanse) cleanse(side, u);
-      const amount = healUnit(side, u, want);
-      log(`<b>${u.char.name}</b> recuperou ${amount} de vida.`);
+      const want = a.rewind ? Math.max(a.power, Math.max(...who.history, 0) - who.hp) : a.power * (1 + (u.mods.healBonus || 0));
+      if (a.cleanse) cleanse(side, who);
+      const amount = healUnit(side, who, want);
+      u.healed += amount;
+      log(ally ? `<b>${u.char.name}</b> curou ${amount} de <b>${who.char.name}</b>.` : `<b>${u.char.name}</b> recuperou ${amount} de vida.`);
+      if (ally) focusOn(side, self);
+    } else if (a.kind === 'shield' && ally) {
+      ally.unit.shield = 2;
+      focusOn(side, ally);
+      arena.popText(side, 'Escudo!', 'info');
+      focusOn(side, self);
     } else if (a.kind === 'shield' && a.evade) {
       u.evade = 2;
       arena.popText(side, 'Gancho pronto! 🪝', 'info');
@@ -1438,8 +1929,14 @@ async function act(side, a, run) {
         renderHUD();
         return;
       }
+      if (target.frozen && targetSide !== side) {
+        shattered = true;
+        arena.popText(targetSide, 'Quebrou o gelo! ❄️', 'super');
+        thaw(targetSide, target);
+      }
       const dealt = hurtUnit(targetSide, target, r.dmg);
       totalDealt += dealt;
+      if (targetSide !== side) u.dealt += dealt;
       landed = true;
       const last = i === hits - 1;
       arena.popText(targetSide, `-${r.dmg}`, a.ult && last ? 'crit mega' : r.crit || r.doubled ? 'crit' : '');
@@ -1447,7 +1944,7 @@ async function act(side, a, run) {
       if (r.doubled) arena.popText(targetSide, 'Dano em dobro! 🪞', 'super');
       if (targetSide !== side) {
         // roubo de vida e espinhos
-        const steal = dealt * (u.mods.lifesteal || 0) + (u.mods.hitHeal || 0);
+        const steal = dealt * ((u.mods.lifesteal || 0) + (u.boost?.lifesteal || 0)) + (u.mods.hitHeal || 0);
         if (steal >= 1 && u.hp > 0) healUnit(side, u, steal);
         // Mão Leve: o golpe ainda leva a energia do adversário
         if (u.mods.pickpocket && rng() < u.mods.pickpocket) {
@@ -1474,17 +1971,23 @@ async function act(side, a, run) {
     renderHUD();
   });
   check(run);
+  if (ally && a.kind === 'shield') { // a bolha nasce em quem usou: passa para o aliado
+    arena.fighters[side]?.setShield(u.shield > 0);
+    ally.fighter?.setShield(true);
+  }
   if (evaded) target.evade = 0;
-  if (a.kind === 'attack') { u.firstStrike = false; u.swapPenalty = 0; u.weakened = 0; spendRage(side, u); }
+  const boosted = a.kind === 'attack' ? u.boost?.on : null;
+  u.streak = landed && targetSide !== side ? u.streak + 1 : 0;
+  if (a.kind === 'attack') { u.boost = null; u.firstStrike = false; u.swapPenalty = 0; u.weakened = 0; spendRage(side, u); }
   // golpes que também cuidam de quem usou (John Doe)
   if (u.hp > 0 && a.selfHeal) {
     const h = healUnit(side, u, a.selfHeal * (1 + (u.mods.healBonus || 0)));
     if (h) log(`<b>${u.char.name}</b> recuperou ${h} de vida.`);
   }
   if (u.hp > 0 && a.selfShield) {
-    u.shield = 2;
-    arena.fighters[side]?.setShield(true);
-    arena.popText(side, 'Escudo!', 'info');
+    (ally?.unit ?? u).shield = 2;
+    (ally?.fighter ?? arena.fighters[side])?.setShield(true);
+    if (!ally) arena.popText(side, 'Escudo!', 'info');
   }
   // guarda o golpe que derrubou alguém, para o replay se for o último
   if (target.hp <= 0 && targetSide !== side) game.finalBlow = { side, targetSide, ability: a, targetChar: target.char, casterChar: u.char };
@@ -1589,10 +2092,17 @@ async function act(side, a, run) {
     arena.popText(targetSide, 'Pegou fogo! 🔥', 'warn');
     log(`<b>${u.char.name}</b> pôs fogo em <b>${target.char.name}</b>!`);
   }
+  // power-ups com efeito e Raspadinha Maldita
+  if (boosted && landed && target.hp > 0 && targetSide !== side) afflict(targetSide, target, boosted);
+  if (landed && !shattered && target.hp > 0 && targetSide !== side && !target.frozen && u.mods.chill && rng() < u.mods.chill * (target.char.boss ? .5 : 1)) freezeUnit(targetSide, target);
+  if (landed && targetSide !== side) popAirbag(targetSide, target);
   renderHUD();
   await wait(650); check(run);
+  if (landed && target.hp > 0 && u.hp > 0 && targetSide !== side && target.mods.counter && !target.stun && !target.frozen && rng() < target.mods.counter) {
+    await counterAttack(targetSide, target, side, u, run);
+  }
   // por último, porque quem está em campo muda
-  if (landed && target.hp > 0 && targetSide !== side && a.effect?.type === 'banish') await banish(targetSide, target, a.effect, run);
+  if (landed && target.hp > 0 && u.hp > 0 && targetSide !== side && a.effect?.type === 'banish') await banish(targetSide, target, a.effect, run);
 }
 
 async function resolveDeaths(run) {
@@ -1641,6 +2151,7 @@ async function resolveDeaths(run) {
 async function gameOver(winner, run) {
   game.over = true;
   game.turn = null;
+  rematch = { me: false, peer: false }; // antes do baú: o amigo pode pedir revanche enquanto abro o meu
   clearBottom();
   renderHUD();
   const w = game.players[winner];
@@ -1653,16 +2164,36 @@ async function gameOver(winner, run) {
   if (youLost) sfx('lose');
   await arena.celebrate(winner); check(run);
   await wait(400); check(run);
-  $('#end-eyebrow').textContent = youLost ? (game.mode === 'online' ? `${w.name} levou essa` : 'A CPU levou essa') : 'Fim de jogo';
-  const title = $('#end-title');
-  title.textContent = game.mode !== 'pvp' ? (youLost ? 'Derrota' : 'Vitória!') : `${w.name} venceu!`;
-  rematch = { me: false, peer: false };
-  $('#btn-rematch').disabled = false;
-  $('#btn-rematch').textContent = 'Revanche';
-  title.classList.toggle('lose', youLost);
-  $('#end-sub').textContent = `${w.unit.char.name} foi o último de pé, com ${w.unit.hp} de vida.`;
-  $('#screen-end').hidden = false;
+  await endScreen({
+    won: !youLost,
+    eyebrow: youLost ? (game.mode === 'online' ? `${w.name} levou essa` : 'A CPU levou essa') : 'Fim de jogo',
+    title: game.mode !== 'pvp' ? (youLost ? 'Derrota' : 'Vitória!') : `${w.name} venceu!`,
+    sub: `${w.unit.char.name} foi o último de pé, com ${w.unit.hp} de vida.`,
+    again: 'Revanche',
+    chest: youLost ? 'derrota' : 'vitoria',
+  }, run);
+}
+
+/* Resultado: primeiro o baú, depois a tela de fim. As cartas entram na coleção
+   no sorteio, então fechar a aba no meio da animação não perde nada. */
+async function endScreen({ won, eyebrow, title, sub, again, chest }, run) {
   $('#quit').hidden = true;
+  const owned = collection();
+  const loot = rollChest(chest);
+  addCards(loot.cards.map(c => c.id));
+  $('#hud').hidden = true;
+  await wait(500); check(run);
+  await openChest(arena, loot, owned);
+  check(run);
+  $('#end-eyebrow').textContent = eyebrow;
+  $('#end-title').textContent = title;
+  $('#end-title').classList.toggle('lose', !won);
+  $('#end-sub').textContent = rematch.peer ? `${sub} ${online.friend} quer revanche!` : sub;
+  $('#end-loot').hidden = false;
+  $('#end-loot').innerHTML = `<small style="color:${loot.tier.color}">${loot.tier.name}</small>${loot.cards.map(c => `<span class="is-${c.rarity}" title="${c.desc}">${c.icon} ${c.name}</span>`).join('')}`;
+  $('#btn-rematch').disabled = false;
+  $('#btn-rematch').textContent = again;
+  $('#screen-end').hidden = false;
 }
 
 /* ---------------------------------------------------------------- batalha de boss
@@ -1678,9 +2209,10 @@ const aliveSquad = () => game.squad.filter(e => !e.dead && e.unit.hp > 0);
 const squadHome = i => arena.homes[0].clone().set(SQUAD_HOMES[i].x, 0, SQUAD_HOMES[i].z);
 
 /* Põe um lutador do time "em foco": é ele que age ou leva o golpe agora. */
-function focus(e) {
-  game.players[0].unit = e?.unit ?? null;
-  arena.fighters[0] = e?.fighter ?? null;
+const focus = e => focusOn(0, e);
+function focusOn(side, e) {
+  game.players[side].unit = e?.unit ?? null;
+  arena.fighters[side] = e?.fighter ?? null;
 }
 
 function pickBoss() {
@@ -1709,21 +2241,8 @@ function pickBoss() {
 }
 
 async function startBoss(bossId) {
-  unlockAudio();
-  sfx('click');
-  clearTimeout(demoTimer);
-  hideWaiting();
-  const run = ++game.run;
   const bossChar = bossById(bossId);
-  game = { run, mode: 'boss', mySide: 0, bossId };
-  rng = Math.random;
-  setTimeScale(1);
-  arena.replayView(null);
-  arena.clear();
-  arena.setMode('battle');
-  $('#screen-end').hidden = true;
-  $('#quit').hidden = false;
-  document.body.classList.add('in-battle', 'boss-mode');
+  const run = beginBattle('boss', { bossId });
 
   try {
     let arenaId = await pickArena();
@@ -1734,6 +2253,7 @@ async function startBoss(bossId) {
     check(run);
     const loadout = await equipTeam(team, 'Seu esquadrão', 'duelo-itens-p1');
     check(run);
+    const sleeve = takeSleeve();
 
     const boss = makeUnit(bossChar);
     Object.assign(game, {
@@ -1744,10 +2264,14 @@ async function startBoss(bossId) {
         return { unit, fighter: null, dead: false };
       }),
       players: [
-        { name: 'Você', hand: [], loadout, unit: null, benched: {}, energy: 0, defeated: 0 },
+        { name: 'Você', hand: [], loadout, unit: null, benched: {}, energy: 0, defeated: 0, deck: newDeck() },
         { name: bossChar.name, isCPU: true, hand: [], loadout: {}, unit: boss, benched: {}, energy: 0, defeated: 0 },
       ],
     });
+    for (const e of game.squad) e.unit.squad = game.squad;
+    game.players[0].deck.cards.push(...sleeve);
+    deal(game.players[0].deck, CARD_RULES.start);
+    spendSleeve();
     $('#hud').hidden = false;
     $('#log').innerHTML = '';
     clearBottom();
@@ -1788,6 +2312,8 @@ async function squadTurn(run) {
   game.turn = 0;
   game.turnCount++;
   for (const e of aliveSquad()) e.unit.energy = Math.min(RULES.maxEnergy, e.unit.energy + RULES.energyPerTurn + (e.unit.mods.energyPerTurn || 0));
+  p.deck.played = 0;
+  deal(p.deck, 2);
   renderHUD();
   sfx('turn');
   await wait(400); check(run);
@@ -1801,8 +2327,13 @@ async function squadTurn(run) {
     if (await upkeep(0, e.unit, e.fighter, run) === 'ok') {
       for (let n = 0; ; n++) {
         p.hand = aliveSquad().filter(o => o !== e).map(o => o.unit.char.id); // combos com quem está em campo
-        const ability = await pickAbility(0);
+        let ability = await pickAbility(0);
         check(run);
+        while (ability.card != null) {
+          await playPowerCard(0, p.deck, ability.card, run);
+          ability = await pickAbility(0);
+          check(run);
+        }
         await act(0, ability, run);
         check(run);
         if (!extraAction(0, n)) break;
@@ -1916,6 +2447,7 @@ async function bossAoE(a, run) {
     if (evaded[i]) { if (!h) swingPast(0, u); return; }
     const r = damage(boss, u, a, { shielded: shielded[i] });
     if (r.dodged) { sfx('whoosh'); arena.popText(0, 'Esquivou! 👟', 'info'); return; }
+    thaw(0, u);
     const dealt = hurtUnit(0, u, r.dmg);
     total += dealt;
     landed.add(i);
@@ -1951,6 +2483,7 @@ async function bossAoE(a, run) {
       arena.popText(0, `−${taken}✦`, 'warn');
     }
   }
+  for (const i of landed) { focus(targets[i]); popAirbag(0, targets[i].unit); }
   if (fx?.type === 'leech' && total > 0) {
     const h = healUnit(1, boss, total * fx.ratio);
     if (h) log(`<b>${boss.char.name}</b> recuperou ${h} de vida.`);
@@ -1975,6 +2508,7 @@ async function bossDeaths(run) {
       e.fighter = await arena.transform(0, next); check(run);
       e.unit = makeUnit(next, p.loadout[next.id]);
       e.unit.energy = u.energy;
+      e.unit.squad = u.squad;
       arena.popText(0, 'Fase 2!', 'crit');
       renderHUD();
       continue;
@@ -1990,7 +2524,7 @@ async function bossDeaths(run) {
   if (alive.length && game.squad[0].dead) {
     // promove o primeiro suporte vivo a tanque
     const next = alive[0];
-    game.squad = [next, ...game.squad.filter(e => e !== next)];
+    game.squad.sort((x, y) => (y === next) - (x === next)); // mesma lista: as auras apontam para ela
     const f = next.fighter;
     const from = f.root.position.clone();
     const to = squadHome(0);
@@ -2037,18 +2571,17 @@ async function bossOver(won, run) {
     await arena.celebrate(1); check(run);
   }
   await wait(400); check(run);
-  $('#end-eyebrow').textContent = won ? 'Batalha de Boss' : `${boss.char.name} levou essa`;
-  const title = $('#end-title');
-  title.textContent = won ? 'Vitória!' : 'Derrota';
-  title.classList.toggle('lose', !won);
   const standing = aliveSquad().map(e => e.unit.char.name);
-  $('#end-sub').textContent = won
-    ? `${boss.char.name} caiu em ${game.turnCount} rodadas. De pé: ${standing.join(', ')}.`
-    : `${boss.char.name} ficou com ${boss.hp} de ${boss.maxHp} de vida.`;
-  $('#btn-rematch').disabled = false;
-  $('#btn-rematch').textContent = 'Lutar de novo';
-  $('#screen-end').hidden = false;
-  $('#quit').hidden = true;
+  await endScreen({
+    won,
+    eyebrow: won ? 'Batalha de Boss' : `${boss.char.name} levou essa`,
+    title: won ? 'Vitória!' : 'Derrota',
+    sub: won
+      ? `${boss.char.name} caiu em ${game.turnCount} rodadas. De pé: ${standing.join(', ')}.`
+      : `${boss.char.name} ficou com ${boss.hp} de ${boss.maxHp} de vida.`,
+    again: 'Lutar de novo',
+    chest: won ? 'especial' : 'derrota',
+  }, run);
 }
 
 /* HUD da batalha de boss: o time à esquerda, o chefe à direita. */
@@ -2219,27 +2752,30 @@ function cpuChoose(side) {
   const bigCost = biggest ? costOf(u, biggest) : 0;
   if (biggest && p.energy < bigCost && p.energy + RULES.energyPerTurn >= bigCost && Math.random() < .35) return basic;
 
-  const scored = attacks.map(a => {
-    const per = damage(u, foe, a, { shielded: foe.shield > 0, random: false }).dmg;
-    let score = per * (a.hits || 1);
-    if (a.effect?.type === 'backfire') score *= 1 - a.effect.chance * 1.5;
-    if (a.effect?.type === 'stun' && !foe.stun) score += a.effect.chance * 14;
-    if (a.effect?.type === 'burn' && !foe.burn) score += a.effect.turns * a.effect.dmg * .8;
-    if (a.effect?.type === 'drain') score += a.effect.amount * 3;
-    if (a.effect?.type === 'weaken' && !foe.weakened) score += 5;
-    if (a.effect?.type === 'poison') score += Math.min(a.effect.stacks, RULES.poisonMax - (foe.poison?.stacks || 0)) * RULES.poisonDmg * 2;
-    if (a.effect?.type === 'banish') score += 10 + Math.min(a.effect.energy, game.players[1 - side].energy) * 2;
-    if (a.effect?.type === 'doom' && !foe.doom) score += a.effect.dmg * .7;
-    if (a.effect?.type === 'printer') score = foe.printer ? 2 : a.effect.turns * a.effect.dmg * .6;
-    if (a.gamble) score = .15 * foe.hp + .2 * damage(u, foe, { ...a, power: a.bigPower }, { random: false }).dmg;
-    if (a.selfHeal) score += Math.min(a.selfHeal, u.maxHp - u.hp) * .6;
-    if (a.selfShield && !u.shield) score += 6;
-    if (score >= foe.hp) score += 60 - costOf(u, a); // golpe final, de preferência barato
-    return { a, score };
-  }).sort((x, y) => y.score - x.score);
+  const scored = attacks.map(a => ({ a, score: attackScore(u, foe, a, game.players[1 - side].energy) })).sort((x, y) => y.score - x.score);
   if (!scored.length) return all[0];
   if (scored.length > 1 && Math.random() < .2) return scored[1].a;
   return scored[0].a;
+}
+
+/* Quanto vale usar o ataque `a` de u em foe (usado pela CPU e pelos bots). */
+function attackScore(u, foe, a, foeEnergy = 0) {
+  const per = damage(u, foe, a, { shielded: foe.shield > 0, random: false }).dmg;
+  let score = per * (a.hits || 1);
+  if (a.effect?.type === 'backfire') score *= 1 - a.effect.chance * 1.5;
+  if (a.effect?.type === 'stun' && !foe.stun) score += a.effect.chance * 14;
+  if (a.effect?.type === 'burn' && !foe.burn) score += a.effect.turns * a.effect.dmg * .8;
+  if (a.effect?.type === 'drain') score += a.effect.amount * 3;
+  if (a.effect?.type === 'weaken' && !foe.weakened) score += 5;
+  if (a.effect?.type === 'poison') score += Math.min(a.effect.stacks, RULES.poisonMax - (foe.poison?.stacks || 0)) * RULES.poisonDmg * 2;
+  if (a.effect?.type === 'banish') score += 10 + Math.min(a.effect.energy, foeEnergy) * 2;
+  if (a.effect?.type === 'doom' && !foe.doom) score += a.effect.dmg * .7;
+  if (a.effect?.type === 'printer') score = foe.printer ? 2 : a.effect.turns * a.effect.dmg * .6;
+  if (a.gamble) score = .15 * foe.hp + .2 * damage(u, foe, { ...a, power: a.bigPower }, { random: false }).dmg;
+  if (a.selfHeal) score += Math.min(a.selfHeal, u.maxHp - u.hp) * .6;
+  if (a.selfShield && !u.shield) score += 6;
+  if (score >= foe.hp + foe.barrier) score += 60 - costOf(u, a); // golpe final, de preferência barato
+  return score;
 }
 
 /* ---------------------------------------------------------------- ligações */
@@ -2254,6 +2790,7 @@ $('[data-boss]').addEventListener('click', async () => {
 $('#boss-back').addEventListener('click', () => { sfx('click'); showMenu(); });
 $('#btn-rematch').addEventListener('click', () => {
   if (game.mode === 'boss') { startBoss(game.bossId); return; }
+  if (game.mode === 'duo') { duo.backToRoom(); return; }
   if (game.mode !== 'online') { startGame(game.mode); return; }
   rematch.me = true;
   net.send({ t: 'rematch' });
@@ -2267,7 +2804,10 @@ $('#team-back').addEventListener('click', () => { sfx('click'); showMenu(); });
 $('#arena-back').addEventListener('click', () => { sfx('click'); showMenu(); });
 $('#equip-back').addEventListener('click', () => { sfx('click'); showMenu(); });
 
-/* ---------------------------------------------------------------- X1 online: sala */
+$('#open-album').addEventListener('click', () => { unlockAudio(); sfx('click'); showAlbum(); });
+$('#album-back').addEventListener('click', () => { sfx('click'); showMenu(); });
+
+/* ---------------------------------------------------------------- online: sala (X1 e 2x2) */
 
 let rematch = { me: false, peer: false };
 let online = { friend: '', isHost: false };
@@ -2284,7 +2824,15 @@ const setStatus = text => {
   el.append(text);
 };
 
-function showOnline(code = '') {
+let wanted = 'x1'; // tipo de sala que o botão Criar faz
+
+function showOnline(code = '', mode = 'x1') {
+  wanted = mode;
+  $('#online-eyebrow').textContent = mode === 'duo' ? '2x2 online' : code ? 'Online' : 'X1 online';
+  $('#online-title').textContent = mode === 'duo' ? 'Jogar em dupla' : 'Jogar com um amigo';
+  $('#online-create-text').textContent = mode === 'duo' ? 'Até 4 pessoas, 2 cartas cada. Faltou gente? Entra bot.' : 'Você hospeda e manda o link pro amigo.';
+  $('#duo-lobby').hidden = true;
+  $('#online-status').hidden = false;
   unlockAudio();
   clearTimeout(demoTimer);
   $('#screen-title').hidden = true;
@@ -2322,7 +2870,7 @@ function startOnlineAsHost() {
 $('#online-create').addEventListener('click', async () => {
   sfx('click');
   onlineError('');
-  try { await net.create(myName()); } catch (e) { onlineError(`${e.message} O servidor do jogo está rodando?`); }
+  try { await net.create(myName(), wanted); } catch (e) { onlineError(`${e.message} O servidor do jogo está rodando?`); }
 });
 $('#online-join').addEventListener('click', async () => {
   sfx('click');
@@ -2375,6 +2923,7 @@ net.on('rematch', () => {
 });
 net.on('error', ({ message }) => onlineError(message));
 net.on('peer-left', () => {
+  if (duo.inRoom()) { showMenu(); banner('O anfitrião saiu', 'Sala 2x2 encerrada'); return; }
   if (game.mode === 'online') {
     showMenu();
     banner(`${online.friend || 'Seu amigo'} saiu`, 'X1 encerrado');
@@ -2383,9 +2932,26 @@ net.on('peer-left', () => {
   }
 });
 net.on('disconnected', () => {
+  if (duo.inRoom()) { showMenu(); banner('Conexão perdida', '2x2 encerrado'); return; }
   if (game.mode === 'online') { showMenu(); banner('Conexão perdida', 'X1 encerrado'); }
 });
 $('[data-online]').addEventListener('click', () => { sfx('click'); showOnline(); });
+$('[data-duo]').addEventListener('click', () => { sfx('click'); showOnline('', 'duo'); });
+
+/* ---------------------------------------------------------------- 2x2 (duo.js) */
+
+const duo = createDuo({
+  get game() { return game; },
+  $, arena, net, log, banner, check, ABORT, PLAYABLE, toast,
+  rng: () => rng(),
+  shuffle, beginBattle, leaveBattle, showMenu, endScreen, showWaiting, hideWaiting, shareBase,
+  renderRoomArenas: () => { online.arena ??= savedArena(); renderRoomArenas(); },
+  roomArena: () => online.arena,
+  pickTeam, equipTeam, sleeve: takeSleeve, spendSleeve,
+  makeUnit, focusOn, upkeep, act, extraAction, revenge, healUnit, freezeUnit, ailing, damage, costOf, availableCombos, attackScore,
+  newDeck, deal, playPowerCard, cpuCard, renderDeck,
+  pickAbility, optionButton, clearBottom, setPrompt, setChoose: fn => { choose = fn; }, setBar, statusHTML,
+});
 
 const mute = $('#mute');
 const syncMute = () => {
@@ -2396,7 +2962,7 @@ mute.addEventListener('click', () => { unlockAudio(); setMuted(!isMuted()); sync
 syncMute();
 
 // ?debug expõe a arena no console para testar poderes isolados
-if (new URLSearchParams(location.search).has('debug')) window.duelo = { arena, CHARACTERS, get game() { return game; } };
+if (new URLSearchParams(location.search).has('debug')) window.duelo = { arena, CHARACTERS, autoplay: new URLSearchParams(location.search).has('autoplay'), get game() { return game; } };
 
 /* ---------------------------------------------------------------- qualidade gráfica */
 
@@ -2463,6 +3029,11 @@ const TIPS = [
   'Dica: o elemento certo causa 25% a mais de dano.',
   'Dica: se o jogo ficar pesado, o botão ⚙️ troca a qualidade.',
   'Dica: aperte F para ver o FPS.',
+  'Dica: os power-ups do canto direito não gastam a vez. Dá para jogar 2 por turno.',
+  'Dica: cartas míticas só saem de baú. Boa sorte.',
+  'Dica: no 2x2, bater no mesmo alvo que a sua dupla dá +10% de dano.',
+  'Dica: no 2x2, encha a Sintonia para soltar a Quebradeira Geral.',
+  'Dica: quem está congelado perde a vez, mas o golpe que quebra o gelo dói mais.',
   'Dica: levar dano enche a Fúria. Cheia, o próximo ataque é crítico.',
   'Dica: veneno acumula até 5 doses. Trocar de carta limpa tudo.',
   'Dica: apareceu ⏳? Troque de carta ou se limpe antes de zerar.',

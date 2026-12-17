@@ -1520,6 +1520,32 @@ export class Fighter {
     }
   }
 
+  /* Congelado: um bloco de gelo em volta, que estilhaça ao sair. */
+  setFrozen(on) {
+    if (on === !!this.ice) return;
+    if (!on) {
+      const at = this.ice.getWorldPosition(V());
+      dispose(this.ice); this.ice = null;
+      sfx('shatter');
+      this.arena.particles.burst(at, 70, { speed: 6, colors: ['#ffffff', '#bfeaff', '#6fc8ff'], size: .15, life: .8, gravity: 7, drag: .8 });
+      return;
+    }
+    const mat = new THREE.MeshPhysicalMaterial({ color: '#bfe8ff', roughness: .12, metalness: 0, transparent: true, opacity: .42, emissive: '#3aa4ff', emissiveIntensity: .25, flatShading: true, depthWrite: false });
+    this.ice = new THREE.Group();
+    this.ice.position.y = 1.35;
+    const block = new THREE.Mesh(new THREE.IcosahedronGeometry(1.15, 1), mat);
+    block.scale.set(.95, 1.5, .85);
+    this.ice.add(block);
+    for (let i = 0; i < 6; i++) {
+      const c = new THREE.Mesh(new THREE.ConeGeometry(.16, rand(.4, .8), 5), mat), a = i / 6 * Math.PI * 2;
+      c.position.set(Math.cos(a) * .85, -1.15, Math.sin(a) * .75); c.rotation.set(Math.sin(a) * .5, 0, -Math.cos(a) * .5);
+      this.ice.add(c);
+    }
+    this.root.add(this.ice);
+    sfx('shatter');
+    this.arena.particles.burst(this.chest(), 40, { speed: 3, colors: ['#ffffff', '#9fdcff'], size: .12, life: .9, drag: 2 });
+  }
+
   /* Fúria cheia: aura de brasas e contorno vermelho até o próximo ataque. */
   setFury(on) {
     if (on === !!this.fury) return;
@@ -1604,6 +1630,7 @@ export class Fighter {
     this.dead = true;
     this.setFury(false);
     this.setStunned(false);
+    this.setFrozen(false);
     this.setShield(false);
     this.burning = false;
     sfx('death');

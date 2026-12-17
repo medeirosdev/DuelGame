@@ -136,12 +136,36 @@ const sounds = {
   boing()   { tone('sine', 180, 620, .16, .3); tone('sine', 620, 240, .2, .2, .15); },
   flutter() { for (let i = 0; i < 7; i++) burst('bandpass', 700, 1500, .05, .22, i * .06, 2); },
   rage()    { tone('sawtooth', 70, 210, .7, .25); burst('lowpass', 300, 1600, .7, .5); },
+  /* baú: cada nível sobe o tom e ganha mais camadas */
+  chestRattle(n = 0) { for (let i = 0; i < 6; i++) { tone('square', 170 + n * 30, 90, .05, .12, i * .065); burst('bandpass', 1800 + n * 300, 900, .05, .35, i * .065, 3); } },
+  chestUp(n = 0) {
+    const root = 330 * Math.pow(2, n * 3 / 12);
+    [1, 1.25, 1.5, 2].forEach((m, i) => { tone('triangle', root * m, root * m * 1.01, .5, .2, i * .055); tone('sine', root * m * 2, root * m * 2, .35, .07, i * .055); });
+    tone('sine', 110, 45, .35, .5);
+  },
+  chestRise(n = 0) {
+    const d = .95 + n * .13;
+    tone('sawtooth', 90, 900 + n * 250, d, .1); tone('sine', 180, 2400, d, .08); burst('bandpass', 300, 7000, d, .25, 0, 2);
+    for (let i = 0; i < 12; i++) tone('triangle', 500 + i * 90, 560 + i * 90, .07, .08, d * Math.sqrt(i / 12));
+  },
+  chestOpen(n = 0) {
+    tone('sine', 90, 28, 1.1, .9); burst('lowpass', 2400, 90, .9, .7); burst('highpass', 4000, 9000, 1.2, .16, .05);
+    const chord = [[262, 330, 392], [294, 370, 440, 587], [330, 415, 494, 659], [392, 494, 587, 784, 988], [440, 554, 659, 880, 1109, 1319]][n];
+    chord.forEach((f, i) => { tone('triangle', f, f, 1.5 + n * .25, .16, .04 * i); tone('sawtooth', f / 2, f / 2, 1 + n * .2, .035, .04 * i); tone('sine', f * 2, f * 2.01, 1.2, .06, .1 + .05 * i); });
+    if (n >= 3) [784, 988, 1175, 1568, 1976, 2349].forEach((f, i) => tone('sine', f, f, .5, .1, .35 + i * .09));
+  },
+  reveal(n = 0) {
+    burst('bandpass', 1200, 4200, .18, .25, 0, 2);
+    const notes = [[523, 659], [587, 740, 880], [659, 831, 988, 1319], [784, 988, 1175, 1568, 1976], [880, 1109, 1319, 1760, 2217, 2637]][n];
+    notes.forEach((f, i) => { tone('triangle', f, f, .45 + n * .12, .2, i * .07); tone('sine', f * 2, f * 2, .3 + n * .1, .06, i * .07); });
+    if (n >= 3) { tone('sine', 98, 49, .9, .5); notes.forEach((f, i) => tone('sine', f * 1.5, f * 1.5, .6, .06, .5 + i * .06)); }
+  },
   win()     { [523, 659, 784, 1046, 1318].forEach((f, i) => tone('triangle', f, f, .4, .2, i * .12)); },
   lose()    { [392, 349, 311, 261].forEach((f, i) => tone('triangle', f, f * .98, .5, .18, i * .2)); },
 };
 
-export function sfx(name) {
+export function sfx(name, arg) {
   if (muted || !unlocked) return;
   if (!ensure()) return;
-  try { sounds[name]?.(); } catch { /* nunca quebrar o jogo por som */ }
+  try { sounds[name]?.(arg); } catch { /* nunca quebrar o jogo por som */ }
 }

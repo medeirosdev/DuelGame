@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Duelo dos Parças</title>
-  <meta name="description" content="Jogo de cartas 3D com batalhas 1x1 entre os amigos.">
+  <meta name="description" content="Jogo de cartas 3D com batalhas 1x1 e 2x2 entre os amigos.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚡</text></svg>">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -44,8 +44,10 @@
       <div class="menu-actions">
         <button class="btn btn-primary" data-start="cpu">Jogar contra a CPU</button>
         <button class="btn" data-online type="button">🌍 X1 online</button>
+        <button class="btn btn-duo" data-duo type="button">🤝 2x2 online</button>
         <button class="btn" data-start="pvp">2 jogadores (mesmo PC)</button>
         <button class="btn btn-boss" data-boss type="button">⚔️ Batalha de Boss</button>
+        <button class="btn" id="open-album" type="button">🃏 Minhas cartas <small id="album-count"></small></button>
       </div>
       <p class="elements-legend" aria-label="Vantagens de elemento">
         <span>⚡ Raio</span> › <span>🌊 Água</span> › <span>🔥 Fogo</span> › <span>🌌 Cósmico</span> › <span>🪨 Terra</span> › <span>🌑 Sombra</span> › <span>⚡ Raio</span> · <span>👑 Realeza</span> não tem fraqueza, só o <span>🦈 Tuba</span> a derruba · <span>✨ Lendário</span> e <span>🐉 Mítico</span> ficam fora da roda
@@ -58,8 +60,8 @@
   <!-- X1 ONLINE ------------------------------------------------------------>
   <section class="screen" id="screen-online" hidden>
     <div class="online-wrap">
-      <p class="eyebrow">X1 online</p>
-      <h2 class="team-title">Jogar com um amigo</h2>
+      <p class="eyebrow" id="online-eyebrow">X1 online</p>
+      <h2 class="team-title" id="online-title">Jogar com um amigo</h2>
       <label class="field">
         <span>Seu nome</span>
         <input id="online-name" maxlength="20" autocomplete="nickname" placeholder="Como o amigo vai te ver">
@@ -67,7 +69,7 @@
       <div class="online-choices" id="online-choices">
         <div class="online-card">
           <h3>Criar sala</h3>
-          <p>Você hospeda e manda o link pro amigo.</p>
+          <p id="online-create-text">Você hospeda e manda o link pro amigo.</p>
           <button class="btn btn-primary" id="online-create" type="button">Criar sala</button>
         </div>
         <div class="online-card">
@@ -83,11 +85,19 @@
         <p class="room-label">Código da sala</p>
         <p class="room-code" id="room-code">----</p>
         <div class="share">
-          <p class="room-label">Mande este link pro seu amigo</p>
+          <p class="room-label">Mande este link para quem vai jogar</p>
           <div class="join-row">
             <input id="room-link" readonly aria-label="Link da sala">
             <button class="btn" id="room-copy" type="button">Copiar</button>
           </div>
+        </div>
+        <div class="duo-lobby" id="duo-lobby" hidden>
+          <div class="duo-teams" id="duo-teams"></div>
+          <div class="menu-actions">
+            <button class="btn btn-primary" id="duo-start" type="button">Começar</button>
+            <button class="btn" id="duo-shuffle" type="button">🔀 Sortear times</button>
+          </div>
+          <p class="equip-sub" id="duo-wait"></p>
         </div>
         <div class="room-arenas" id="room-arenas-wrap">
           <p class="room-label">Arena</p>
@@ -127,6 +137,7 @@
     <div class="team-wrap">
       <p class="eyebrow" id="team-eyebrow">Monte seu time</p>
       <h2 class="team-title" id="team-title">Escolha 3 cartas</h2>
+      <div class="team-mate" id="team-mate" aria-live="polite" hidden></div>
       <div class="team-grid" id="team-grid"></div>
       <div class="team-combos" id="team-combos" aria-live="polite"></div>
       <div class="menu-actions">
@@ -152,6 +163,10 @@
           <div class="item-grid" id="item-grid"></div>
         </div>
       </div>
+      <div class="sleeve" id="sleeve" hidden>
+        <p class="sleeve-title"><b>🃏 Cartas na manga</b> <span id="sleeve-hint"></span></p>
+        <div class="sleeve-list" id="sleeve-list"></div>
+      </div>
       <div class="menu-actions equip-actions">
         <button class="btn" id="equip-random" type="button">🎲 Sortear este</button>
         <button class="btn" id="equip-random-all" type="button">🎲 Sortear o time</button>
@@ -166,11 +181,24 @@
   <section id="hud" hidden>
     <header class="hud-top">
       <div class="pp" id="pp-0"></div>
-      <div class="turn" id="turn"><span class="turn-round" id="turn-round">Rodada 1</span><span class="turn-who" id="turn-who"></span></div>
+      <div class="turn" id="turn"><span class="turn-round" id="turn-round">Rodada 1</span><span class="turn-who" id="turn-who"></span><div class="turn-queue" id="turn-queue" aria-label="Ordem dos turnos" hidden></div></div>
       <div class="pp pp-right" id="pp-1"></div>
     </header>
 
     <ol class="log" id="log" aria-live="polite"></ol>
+
+    <div class="plates" id="plates"></div>
+
+    <aside class="deck" id="deck" aria-label="Cartas de power-up" hidden>
+      <p class="deck-title">Power-ups <b id="deck-count"></b></p>
+      <div class="deck-cards" id="deck-cards"></div>
+    </aside>
+
+    <div class="chat" id="chat" hidden>
+      <div class="chat-feed" id="chat-feed" aria-live="polite"></div>
+      <div class="chat-list" id="chat-list" hidden></div>
+      <button class="chat-toggle" id="chat-toggle" type="button" title="Recados rápidos" aria-label="Recados rápidos">💬</button>
+    </div>
 
     <div class="bottom">
       <div class="prompt" id="prompt"></div>
@@ -199,10 +227,30 @@
       <p class="eyebrow" id="end-eyebrow">Fim de jogo</p>
       <h2 class="end-title" id="end-title">Vitória!</h2>
       <p class="end-sub" id="end-sub"></p>
+      <div class="end-loot" id="end-loot" hidden></div>
       <div class="menu-actions">
         <button class="btn btn-primary" id="btn-rematch">Revanche</button>
         <button class="btn" id="btn-menu">Menu</button>
       </div>
+    </div>
+  </section>
+
+  <!-- BAÚ ------------------------------------------------------------------>
+  <section class="chest" id="chest" hidden>
+    <div class="chest-head"><p class="eyebrow" id="chest-eyebrow"></p><h2 class="chest-title" id="chest-title"></h2></div>
+    <div class="chest-cards" id="chest-cards"></div>
+    <p class="chest-hint" id="chest-hint"></p>
+    <button class="btn btn-primary" id="chest-ok" type="button" hidden>Guardar cartas</button>
+  </section>
+
+  <!-- MINHAS CARTAS ----------------------------------------------------------->
+  <section class="screen" id="screen-album" hidden>
+    <div class="team-wrap">
+      <p class="eyebrow">Coleção</p>
+      <h2 class="team-title">Minhas cartas</h2>
+      <p class="equip-sub" id="album-sub"></p>
+      <div class="album" id="album"></div>
+      <div class="menu-actions"><button class="btn" id="album-back" type="button">Voltar</button></div>
     </div>
   </section>
 
