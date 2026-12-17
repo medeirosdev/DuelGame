@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import {
-  V, rand, ease, tween, wait, hdr, glowTexture, glowSprite, canvasTexture, makeCrown, makePhone, galaxyScreen, dispose,
+  V, rand, ease, tween, wait, hdr, glowTexture, glowSprite, canvasTexture, makeCrown, makePhone, makeDrone, galaxyScreen, dispose,
   fabricNormal, furNormal, hairNormal, skinNormal, digitTexture,
 } from './util.js';
 import { ELEMENTS } from './data.js';
@@ -58,13 +58,13 @@ function patchMaterial(mat, uniforms) {
 }
 
 export class Fighter {
-  constructor(arena, char, side, face) {
+  constructor(arena, char, side, face, home = null) {
     this.arena = arena;
     this.char = char;
     this.side = side;
     this.el = ELEMENTS[char.element];
     this.phase = Math.random() * 10;
-    this.home = arena.homes[side].clone();
+    this.home = (home || arena.homes[side]).clone();
     this.facing = side === 0 ? .6 : -.6;
     this.posing = false;
     this.dead = false;
@@ -116,6 +116,8 @@ export class Fighter {
     else if (look.dog) this.buildDog(look, face);
     else if (look.shark) this.buildShark(look, face);
     else if (look.blocky) this.buildBlocky(look);
+    else if (look.knight) this.buildKnight(look);
+    else if (look.voxel) this.buildVoid(look);
     else this.buildHuman(look, B, face);
 
     for (const extra of look.extras || []) this[`extra_${extra}`]?.(look, B);
@@ -152,6 +154,7 @@ export class Fighter {
       if (!ok && o !== this.groundGlow) this.unpatched.push(o);
     });
     this.baseScale = body.scale.clone();
+    if (look.scale) root.scale.setScalar(look.scale); // chefões são maiores
 
     arena.scene.add(root);
   }
@@ -335,6 +338,172 @@ export class Fighter {
   }
 
   /* ---------------------------------------------------------------- boneco blocado (John Doe) */
+  /* ---------------------------------------------------------------- Entity of Void
+     O corpo é a própria pixel art: cada pixel vira um cubo. Os braços (pixels
+     dos lados, embaixo) ficam presos em pivôs para poderem se mexer. */
+  buildVoid() {
+    const { add, body } = this;
+    const grid = this.char.voxels;
+    this.hover = .45;
+    const V0 = .21;
+    const mats = new Map();
+    const matFor = (color, red) => {
+      if (!mats.has(color)) {
+        mats.set(color, red
+          ? new THREE.MeshBasicMaterial({ color: hdr('#ff1a3c', 2.6) })
+          : new THREE.MeshStandardMaterial({ color, roughness: .55, metalness: .2, emissive: color, emissiveIntensity: 1.1 }));
+      }
+      return mats.get(color);
+    };
+    const n = grid?.cells || 16;
+    const mid = (n - 1) / 2;
+    const toX = gx => (gx - mid) * V0;
+    const toY = gy => (n - 1 - gy) * V0 + .2;
+    this.head = new THREE.Group();
+    this.head.position.set(0, toY(3), 0);
+    body.add(this.head);
+    this.core = new THREE.Object3D();
+    this.core.position.set(0, toY(7), .4);
+    body.add(this.core);
+    this.arms = [-1, 1].map(s => {
+      const pivot = new THREE.Group();
+      pivot.position.set(s * 2.5 * V0, toY(8), 0);
+      body.add(pivot);
+      const fist = new THREE.Object3D();
+      fist.position.set(s * 3.5 * V0, -4 * V0, .3);
+      pivot.add(fist);
+      return { pivot, fist, s };
+    });
+    const box = new THREE.BoxGeometry(V0 * .96, V0 * .96, V0 * .96);
+    this.eyes = [];
+    for (const p of grid?.pixels || []) {
+      // mais grosso no meio, mais fino nas pontas
+      const depth = 1 + Math.round(2 * Math.max(0, 1 - Math.abs(p.x - mid) / (mid * .8)));
+      const armSide = p.y >= 7 && (p.x <= 4 || p.x >= n - 5) ? (p.x < mid ? 0 : 1) : -1;
+      const headPart = p.y <= 4 && Math.abs(p.x - mid) < 4;
+      for (let k = 0; k < depth; k++) {
+        const z = (k - (depth - 1) / 2) * V0;
+        if (armSide >= 0) {
+          const arm = this.arms[armSide];
+          add(box, matFor(p.color, p.red), toX(p.x) - arm.pivot.position.x, toY(p.y) - arm.pivot.position.y, z, arm.pivot);
+        } else if (headPart) {
+          add(box, matFor(p.color, p.red), toX(p.x), toY(p.y) - this.head.position.y, z, this.head);
+        } else add(box, matFor(p.color, p.red), toX(p.x), toY(p.y), z);
+      }
+      if (p.red) {
+        const eye = glowSprite('#ff1a3c', .9, 2.2);
+        eye.position.set(toX(p.x), toY(p.y) - this.head.position.y, (depth / 2) * V0 + .05);
+        this.head.add(eye);
+        this.eyes.push(eye);
+      }
+    }
+    this.flashMats = [...mats.values()].filter(m => m.isMeshStandardMaterial);
+    // cubos do vazio orbitando
+    const shard = new THREE.MeshStandardMaterial({ color: '#33006f', emissive: '#5a1aff', emissiveIntensity: .9, roughness: .4 });
+    for (let i = 0; i < 10; i++) {
+      const cube = new THREE.Mesh(new THREE.BoxGeometry(.16, .16, .16), shard);
+      cube.castShadow = true;
+      this.root.add(cube);
+      this.orbiters.push({ obj: cube, radius: rand(1.6, 2.3), height: rand(.5, 3.4), bob: .25, speed: rand(.4, .9) * (i % 2 ? 1 : -1), offset: (i / 10) * Math.PI * 2 });
+    }
+    const aura = glowSprite('#5a1aff', 5, .5);
+    aura.position.set(0, 1.8, -.4);
+    this.root.add(aura);
+  }
+
+  /* ---------------------------------------------------------------- cavaleiro (O Honrado) */
+  buildKnight() {
+    const { add, body } = this;
+    const steel = new THREE.MeshStandardMaterial({ color: '#c9d1da', metalness: .85, roughness: .28 });
+    const darkSteel = new THREE.MeshStandardMaterial({ color: '#59616b', metalness: .8, roughness: .35 });
+    const gold = new THREE.MeshStandardMaterial({ color: '#ffd36a', metalness: 1, roughness: .25, emissive: '#7a5200', emissiveIntensity: .25 });
+    const velvet = new THREE.MeshStandardMaterial({ color: '#a50f28', roughness: .6, side: THREE.DoubleSide, emissive: '#3a0010', emissiveIntensity: .35 });
+    this.flashMats = [steel, darkSteel, gold];
+    const RB = (w, h, d, r = .06) => new RoundedBoxGeometry(w, h, d, 3, r);
+
+    this.legs = [-1, 1].map(s => {
+      const pivot = new THREE.Group();
+      pivot.position.set(s * .2, .95, 0);
+      body.add(pivot);
+      add(RB(.26, .52, .3), steel, 0, -.26, 0, pivot);
+      add(new THREE.SphereGeometry(.13, 14, 10), gold, 0, -.5, .06, pivot);
+      add(RB(.24, .42, .3), darkSteel, 0, -.72, 0, pivot);
+      add(RB(.26, .12, .42), steel, 0, -.9, .06, pivot);
+      return { pivot, s };
+    });
+    // saiote de placas e cinto
+    add(new THREE.CylinderGeometry(.34, .44, .34, 8), darkSteel, 0, 1.0, 0);
+    add(new THREE.CylinderGeometry(.36, .36, .08, 24), gold, 0, 1.18, 0);
+    // peitoral com a cruz do reino
+    this.torso = add(new THREE.CylinderGeometry(.46, .36, .78, 10), steel, 0, 1.56, 0);
+    add(RB(.08, .5, .06), gold, 0, 1.58, .4);
+    add(RB(.34, .08, .06), gold, 0, 1.66, .4);
+    this.core = new THREE.Object3D();
+    this.core.position.set(0, 1.55, .45);
+    body.add(this.core);
+    // capa
+    const cape = add(new THREE.CylinderGeometry(.42, .7, 1.5, 20, 1, true, Math.PI * .55, Math.PI * .9), velvet, 0, 1.25, -.08);
+    cape.castShadow = true;
+
+    this.arms = [-1, 1].map(s => {
+      add(new THREE.SphereGeometry(.26, 18, 12), steel, s * .56, 1.92, 0).scale.set(1, .8, 1);
+      add(new THREE.TorusGeometry(.2, .035, 8, 20), gold, s * .56, 1.86, 0).rotation.x = Math.PI / 2;
+      const pivot = new THREE.Group();
+      pivot.position.set(s * .58, 1.84, 0);
+      body.add(pivot);
+      add(new THREE.CapsuleGeometry(.12, .36, 6, 12), steel, 0, -.28, 0, pivot);
+      add(new THREE.CapsuleGeometry(.11, .3, 6, 12), darkSteel, 0, -.6, 0, pivot);
+      const fist = add(RB(.2, .18, .2), steel, 0, -.82, 0, pivot);
+      pivot.rotation.z = s * .14;
+      return { pivot, fist, s };
+    });
+    // espada na mão direita (lado de quem ataca) e escudo com brasão na esquerda
+    const swordArm = this.arms[this.side === 0 ? 1 : 0];
+    const shieldArm = this.arms[this.side === 0 ? 0 : 1];
+    const sword = new THREE.Group();
+    sword.position.set(0, -.84, .05);
+    sword.rotation.x = 2.5; // em repouso a lâmina aponta para baixo e para a frente
+    swordArm.pivot.add(sword);
+    add(RB(.1, 1.5, .03, .015), new THREE.MeshStandardMaterial({ color: '#eef3f8', metalness: 1, roughness: .12, emissive: '#7fd8ff', emissiveIntensity: .15 }), 0, .95, 0, sword);
+    add(RB(.46, .07, .1), gold, 0, .18, 0, sword);
+    add(new THREE.CylinderGeometry(.04, .04, .3, 8), new THREE.MeshStandardMaterial({ color: '#3a2412', roughness: .8 }), 0, .0, 0, sword);
+    add(new THREE.SphereGeometry(.06, 10, 8), gold, 0, -.17, 0, sword);
+    const crest = canvasTexture(256, 320, (g, w, h) => {
+      g.fillStyle = '#a50f28'; g.fillRect(0, 0, w, h);
+      g.fillStyle = '#ffd36a'; g.font = 'bold 190px serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('⚜', w / 2, h * .5);
+    });
+    const shieldShape = new THREE.Shape();
+    shieldShape.moveTo(-.38, .42); shieldShape.lineTo(.38, .42); shieldShape.lineTo(.38, 0);
+    shieldShape.quadraticCurveTo(.3, -.36, 0, -.5); shieldShape.quadraticCurveTo(-.3, -.36, -.38, 0); shieldShape.closePath();
+    const shieldGeo = new THREE.ExtrudeGeometry(shieldShape, { depth: .06, bevelEnabled: true, bevelSize: .03, bevelThickness: .03, bevelSegments: 2 });
+    // UV do brasão: mapeia a face da frente na textura inteira
+    const uv = shieldGeo.attributes.uv, pos = shieldGeo.attributes.position;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, (pos.getX(i) + .41) / .82, (pos.getY(i) + .53) / .98);
+    const shield = add(shieldGeo, [new THREE.MeshStandardMaterial({ map: crest, metalness: .3, roughness: .5 }), gold], 0, -.62, .22, shieldArm.pivot);
+    shield.rotation.y = shieldArm.s * -.25;
+    this.knightShield = shield;
+
+    // elmo com viseira, olhos acesos e penacho
+    const head = this.head = new THREE.Group();
+    head.position.set(0, 2.32, 0);
+    body.add(head);
+    add(new THREE.CylinderGeometry(.3, .3, .5, 20), steel, 0, 0, 0, head);
+    add(new THREE.SphereGeometry(.3, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), steel, 0, .25, 0, head);
+    add(RB(.05, .55, .64, .02), gold, 0, .22, 0, head);
+    add(RB(.5, .08, .1), new THREE.MeshStandardMaterial({ color: '#07080b', roughness: .4 }), 0, .04, .27, head);
+    for (const x of [-.11, .11]) {
+      const eye = glowSprite('#9fe8ff', .28, 2.6);
+      eye.position.set(x, .04, .34);
+      head.add(eye);
+    }
+    for (let i = 0; i < 4; i++) add(RB(.03, .14, .04, .01), new THREE.MeshStandardMaterial({ color: '#07080b' }), -.12 + i * .08, -.13, .29, head);
+    for (let i = 0; i < 5; i++) {
+      const plume = add(new THREE.ConeGeometry(.07, .6 - i * .06, 8), velvet, 0, .62 - i * .04, -.08 - i * .1, head);
+      plume.rotation.x = -.5 - i * .25;
+    }
+  }
+
   buildBlocky(look) {
     const { add, body } = this;
     const corrupted = look.corrupted;
@@ -722,6 +891,83 @@ export class Fighter {
     tip.scale.z = .3;
   }
 
+  /* Camisa do Vasco: faixa diagonal branca e a cruz de malta vermelha. */
+  extra_vasco(look, B) {
+    const { add } = this;
+    const sash = new THREE.Group();
+    sash.position.set(0, 1.45, 0);
+    sash.scale.set(B * 1.03, 1, .77);
+    this.body.add(sash);
+    const tilt = new THREE.Group();
+    tilt.rotation.z = .62;
+    sash.add(tilt);
+    add(new THREE.TorusGeometry(.345, .045, 8, 40), new THREE.MeshStandardMaterial({ color: '#f4f4f4', roughness: .5 }), 0, 0, 0, tilt).rotation.x = Math.PI / 2;
+    const tex = canvasTexture(128, 128, (g, w) => {
+      const c = w / 2, r = w * .46, n = w * .1;
+      g.fillStyle = '#e3141b';
+      // cruz pátea: quatro braços que alargam nas pontas
+      for (let i = 0; i < 4; i++) {
+        g.save(); g.translate(c, c); g.rotate(i * Math.PI / 2);
+        g.beginPath(); g.moveTo(-n, 0); g.lineTo(-r * .55, -r); g.lineTo(r * .55, -r); g.lineTo(n, 0); g.closePath(); g.fill();
+        g.restore();
+      }
+      g.fillStyle = '#ffffff';
+      g.fillRect(c - n * .5, c - r * .7, n, r * 1.4);
+      g.fillRect(c - r * .7, c - n * .5, r * 1.4, n);
+    });
+    add(new THREE.PlaneGeometry(.2, .2), new THREE.MeshStandardMaterial({ map: tex, transparent: true, roughness: .5 }), .1 * B, 1.3, .262);
+  }
+
+  /* Dobok de taekwondo: faixa amarela com nó e as duas pontas soltas. */
+  extra_dobok(look, B) {
+    const { add } = this;
+    const belt = new THREE.MeshStandardMaterial({ color: '#ffd23a', roughness: .7, emissive: '#5a4300', emissiveIntensity: .15 });
+    const ring = add(new THREE.TorusGeometry(.33 * B, .045, 8, 32), belt, 0, 1.13, 0);
+    ring.rotation.x = Math.PI / 2;
+    ring.scale.set(1, .78, 1);
+    add(new THREE.BoxGeometry(.14, .1, .07), belt, 0, 1.13, .27);
+    for (const s of [-1, 1]) {
+      const end = add(new THREE.BoxGeometry(.07, .34, .03), belt, s * .07, .95, .28);
+      end.rotation.z = s * .18;
+    }
+  }
+
+  /* Camisa dos Tritons: estampa de ondas, gola dourada e azul e o tridente no peito. */
+  extra_tritons() {
+    const { add } = this;
+    const waves = canvasTexture(256, 256, (g, w, h) => {
+      g.fillStyle = '#1d2420'; g.fillRect(0, 0, w, h);
+      g.strokeStyle = 'rgba(120,150,130,.45)'; g.lineWidth = 3;
+      for (let y = 10; y < h; y += 22) {
+        g.beginPath();
+        for (let x = 0; x <= w; x += 8) g.lineTo(x, y + Math.sin(x / 18 + y) * 6);
+        g.stroke();
+      }
+    });
+    waves.wrapS = waves.wrapT = THREE.RepeatWrapping;
+    waves.repeat.set(2, 2);
+    this.mats.top.map = waves;
+    this.mats.top.color.set('#ffffff');
+    this.mats.top.needsUpdate = true;
+    add(new THREE.TorusGeometry(.14, .025, 8, 24), new THREE.MeshStandardMaterial({ color: '#e8b36a', metalness: .4, roughness: .4 }), 0, 1.88, .03).rotation.x = Math.PI / 2;
+    add(new THREE.TorusGeometry(.16, .015, 8, 24), new THREE.MeshStandardMaterial({ color: '#2f8cff', roughness: .5 }), 0, 1.86, .03).rotation.x = Math.PI / 2;
+    const logo = canvasTexture(128, 128, (g, w) => {
+      g.font = '96px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('🔱', w / 2, w / 2 + 6);
+    });
+    add(new THREE.PlaneGeometry(.17, .17), new THREE.MeshStandardMaterial({ map: logo, transparent: true, roughness: .5 }), .12, 1.55, .262);
+  }
+
+  /* Drone da Phoenix voando em volta da cabeça. */
+  extra_drone() {
+    const drone = makeDrone(this.char.colors.secondary);
+    drone.scale.setScalar(.8);
+    this.root.add(drone);
+    this.drone = drone;
+    this.orbiters.push({ obj: drone, radius: .95, height: 3.05, bob: .12, speed: .8, offset: 0 });
+  }
+
   extra_headband() {
     const { add, head } = this;
     const cloth = new THREE.MeshStandardMaterial({ color: '#2f86ff', emissive: '#2f86ff', emissiveIntensity: .35, roughness: .7 });
@@ -950,6 +1196,7 @@ export class Fighter {
     if (this.ears) this.ears.forEach((ear, i) => { ear.rotation.x = Math.sin(p * 3 + i) * .12; });
     if (this.crown) this.crown.rotation.y += dt * .6;
     if (this.tails) this.tails.forEach((tail, i) => { tail.rotation.x = .5 + Math.sin(p * 6 + i) * .25; });
+    this.drone?.userData.spin(t);
     for (const o of this.orbiters) {
       const a = t * o.speed + o.offset;
       o.obj.position.set(Math.cos(a) * o.radius, o.height + Math.sin(t * 2 + o.offset) * (o.bob ?? .08), Math.sin(a) * o.radius);
@@ -1159,6 +1406,14 @@ export class Fighter {
       dispose(this.stars);
       this.stars = null;
     }
+  }
+
+  /* Tamanho do lutador (Miguelagem encolhe o alvo e faz o João crescer). */
+  setSize(size, ms = 700) {
+    const from = this.root.scale.x;
+    const to = size * (this.char.look.scale || 1);
+    this.size = size;
+    return tween(ms, k => this.root.scale.setScalar(THREE.MathUtils.lerp(from, to, k)), ease.outBack);
   }
 
   setShield(on) {

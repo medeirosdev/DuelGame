@@ -266,3 +266,33 @@ export function dispose(obj) {
   });
   obj.removeFromParent();
 }
+
+/* Drone quadricóptero: corpo, quatro braços com hélices e o LED vermelho. */
+export function makeDrone(color = '#ff5a1f') {
+  const g = new THREE.Group();
+  const shell = new THREE.MeshStandardMaterial({ color: '#2a2d33', metalness: .6, roughness: .35 });
+  const accent = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: .6, roughness: .4 });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(.32, .1, .32), shell);
+  g.add(body);
+  const top = new THREE.Mesh(new THREE.SphereGeometry(.12, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), accent);
+  top.position.y = .05;
+  g.add(top);
+  const rotorMat = new THREE.MeshBasicMaterial({ color: '#cfd6e0', transparent: true, opacity: .45, side: THREE.DoubleSide });
+  g.userData.rotors = [];
+  for (const [x, z] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(.3, .03, .04), shell);
+    arm.position.set(x * .15, .02, z * .15);
+    arm.rotation.y = Math.atan2(z, x) * -1;
+    g.add(arm);
+    const rotor = new THREE.Mesh(new THREE.CircleGeometry(.13, 16), rotorMat);
+    rotor.rotation.x = -Math.PI / 2;
+    rotor.position.set(x * .27, .07, z * .27);
+    g.add(rotor);
+    g.userData.rotors.push(rotor);
+  }
+  const led = glowSprite('#ff2b2b', .3, 2.4);
+  led.position.set(0, 0, .18);
+  g.add(led);
+  g.userData.spin = t => g.userData.rotors.forEach((r, i) => { r.rotation.z = t * 60 + i; });
+  return g;
+}

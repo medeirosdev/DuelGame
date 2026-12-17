@@ -133,3 +133,89 @@ export function atmPortrait(logo = null, S = 600) {
 
   return c.toDataURL('image/png');
 }
+
+/* O Honrado: elmo de cavaleiro com viseira brilhando, penacho e brasão. */
+export function knightPortrait(S = 600) {
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  const bg = g.createRadialGradient(S * .5, S * .4, 10, S * .5, S * .5, S * .8);
+  bg.addColorStop(0, '#5a3a0c');
+  bg.addColorStop(.5, '#1f1408');
+  bg.addColorStop(1, '#070503');
+  g.fillStyle = bg;
+  g.fillRect(0, 0, S, S);
+  // raios de luz atrás do elmo
+  g.save();
+  g.translate(S * .5, S * .42);
+  for (let i = 0; i < 16; i++) {
+    g.rotate(Math.PI / 8);
+    g.fillStyle = `rgba(255,214,106,${i % 2 ? .07 : .13})`;
+    g.beginPath(); g.moveTo(0, 0); g.lineTo(-S * .06, -S * .8); g.lineTo(S * .06, -S * .8); g.closePath(); g.fill();
+  }
+  g.restore();
+  // penacho vermelho
+  g.fillStyle = '#c8102e';
+  g.beginPath();
+  g.moveTo(S * .5, S * .14);
+  g.bezierCurveTo(S * .78, S * .02, S * .86, S * .2, S * .74, S * .34);
+  g.bezierCurveTo(S * .7, S * .24, S * .6, S * .2, S * .52, S * .24);
+  g.fill();
+  // elmo
+  const steel = g.createLinearGradient(S * .25, 0, S * .75, 0);
+  steel.addColorStop(0, '#5e6670'); steel.addColorStop(.45, '#e8edf2'); steel.addColorStop(.6, '#b9c2cc'); steel.addColorStop(1, '#4a525c');
+  g.fillStyle = steel;
+  g.beginPath();
+  g.moveTo(S * .27, S * .74);
+  g.lineTo(S * .27, S * .4);
+  g.quadraticCurveTo(S * .5, S * .1, S * .73, S * .4);
+  g.lineTo(S * .73, S * .74);
+  g.quadraticCurveTo(S * .5, S * .86, S * .27, S * .74);
+  g.fill();
+  g.strokeStyle = '#ffd36a'; g.lineWidth = S * .018;
+  g.stroke();
+  // crista dourada e viseira com olhos acesos
+  g.fillStyle = '#ffd36a';
+  g.fillRect(S * .49, S * .2, S * .02, S * .5);
+  g.fillStyle = '#0b0d12';
+  g.fillRect(S * .31, S * .46, S * .38, S * .07);
+  g.save();
+  g.shadowColor = '#7fd8ff'; g.shadowBlur = S * .05;
+  g.fillStyle = '#bff0ff';
+  g.fillRect(S * .36, S * .48, S * .09, S * .025);
+  g.fillRect(S * .55, S * .48, S * .09, S * .025);
+  g.restore();
+  for (let i = 0; i < 5; i++) { g.fillStyle = '#0b0d12'; g.fillRect(S * (.37 + i * .06), S * .6, S * .025, S * .09); }
+  // ombreiras e o brasão no peito
+  g.fillStyle = '#9aa3ad';
+  g.beginPath(); g.ellipse(S * .16, S * .92, S * .2, S * .12, -.3, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.ellipse(S * .84, S * .92, S * .2, S * .12, .3, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#ffd36a';
+  g.font = `bold ${S * .12}px serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText('⚜', S * .5, S * .93);
+  return c.toDataURL('image/png');
+}
+
+/* Lê uma pixel art e devolve a grade de pixels (para montar o boneco de cubos). */
+export function loadPixelGrid(src, cells = 16) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = img.width; c.height = img.height;
+      const g = c.getContext('2d');
+      g.drawImage(img, 0, 0);
+      const step = img.width / cells;
+      const out = [];
+      for (let y = 0; y < cells; y++) {
+        for (let x = 0; x < cells; x++) {
+          const [r, gg, b, a] = g.getImageData(Math.floor((x + .5) * step), Math.floor((y + .5) * step), 1, 1).data;
+          if (a > 128) out.push({ x, y, color: `rgb(${r},${gg},${b})`, red: r > 120 && gg < 60 });
+        }
+      }
+      resolve({ cells, pixels: out });
+    };
+    img.onerror = reject;
+    img.src = src;
+  });
+}

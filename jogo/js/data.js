@@ -13,7 +13,7 @@
                                                             headband, codeScreens, waterOrbs, briefcase
    ========================================================================== */
 
-import { atmPortrait, loadLogo } from './art.js';
+import { atmPortrait, knightPortrait, loadLogo, loadPixelGrid } from './art.js';
 
 export const PHOTO_DIR = '../Photos/';
 export const TEAM_SIZE = 3;
@@ -27,6 +27,9 @@ export const ELEMENTS = {
   sombra: { name: 'Sombra',  icon: '🌑', color: '#8a4dff' },
   rei:   { name: 'Realeza', icon: '👑', color: '#ffd24a' }, // fora da roda: não vence ninguém e ninguém vence
   cacador: { name: 'Caçador', icon: '🦈', color: '#3ec8ff' }, // fora da roda: só serve para caçar a Realeza
+  lenda: { name: 'Lendário', icon: '✨', color: '#ffe27a' }, // fora da roda: carta lendária, sem fraqueza
+  mitico: { name: 'Mítico', icon: '🐉', color: '#ff5fd2' }, // fora da roda: carta mítica, acima da lendária
+  chefe: { name: 'Chefe', icon: '⚔️', color: '#ffd36a' }, // chefões: sem vantagem nem fraqueza
 };
 
 // Cada elemento vence o próximo da roda: Raio > Água > Fogo > Cósmico > Terra > Sombra > Raio.
@@ -39,7 +42,9 @@ export const BEATS = Object.fromEntries(ELEMENT_CYCLE.map((e, i) => [e, ELEMENT_
    hits:   quantos golpes
    ult:    golpe supremo (cut-in de anime + câmera cinematográfica)
    vfx:    efeito 3D (ver Arena.play)
-   effect: { type: 'stun' | 'burn' | 'backfire', chance, turns, dmg }            */
+   effect: { type: 'stun' | 'burn' | 'backfire' | 'miguel' | 'weaken' | 'printer', chance, turns, dmg }
+   gamble: golpe de sorte (A Vitória Depende): o resultado é sorteado na hora
+   execute: { below, mult }  dano multiplicado se o alvo estiver com pouca vida  */
 export const CHARACTERS = [
   {
     id: 'daniel',
@@ -405,6 +410,131 @@ CHARACTERS.push(
   },
 );
 
+/* Carta lendária: borda dourada, sem fraqueza de elemento e muito forte. */
+CHARACTERS.push({
+  id: 'joao',
+  name: 'João',
+  title: 'Lenda das Diferenças Finitas',
+  legendary: true,
+  photo: 'Joao.png',
+  face: { cx: .485, cy: .6, size: .3 },
+  cardPos: '50% 62%',
+  element: 'lenda',
+  colors: { primary: '#14121a', secondary: '#ffd36a', accent: '#ff2b2b' },
+  look: {
+    build: 1.05, skin: '#d9a07c', hair: '#24160f', hairStyle: 'short', beard: '#2b1d15',
+    top: { type: 'tee', color: '#121116' }, pants: '#262832', shoes: '#f2f2f2',
+    extras: ['vasco'],
+  },
+  hp: 150, atk: 19, def: 10,
+  passive: { name: 'Aura Lendária', desc: 'Passiva: imune a atordoamento e +10% de chance de crítico.', mods: { stunImmune: true, crit: .1 } },
+  abilities: [
+    { id: 'miguelagem', name: 'Miguelagem', cost: 0, kind: 'attack', power: 11, vfx: 'miguel',
+      effect: { type: 'miguel', shrink: .18, atkLoss: .2, gain: 4, max: 2 },
+      desc: 'Miguela a força do adversário: ele encolhe e perde 20% do ATK, e o João cresce e ganha +4 ATK. Acumula 2 vezes. Recupera +1 de energia.' },
+    { id: 'nao-incomodar', name: 'Não Incomodar', cost: 4, kind: 'heal', power: 34, vfx: 'heal', selfShield: true, glyphs: ['🤫', '😌', '🛡️', '💤'],
+      desc: 'Fica na dele sem incomodar ninguém: recupera 34 de vida e ganha escudo.' },
+    { id: 'diferencas-finitas', name: 'Diferenças Finitas', cost: 4, kind: 'attack', power: 27, vfx: 'finiteDiff',
+      execute: { below: .4, mult: 2 },
+      desc: 'Invoca uma régua gigante, mede o adversário e acaba com ele. Dano em dobro se ele estiver abaixo de 40% de vida.' },
+    { id: 'espada-3d', name: 'Espada Tridimensional', cost: 7, kind: 'attack', power: 30, hits: 2, vfx: 'dimensionSword', ult: true,
+      effect: { type: 'burn', chance: 1, turns: 3, dmg: 7 },
+      desc: 'Uma espada que distorce o tempo e o espaço corta o adversário, e depois um carro japonês aparece derrapando e explode em cima dele.' },
+  ],
+});
+
+/* Carta mítica: um pouco mais forte que todas as outras. */
+CHARACTERS.push({
+  id: 'leo',
+  name: 'Leo-San',
+  title: 'Mestre da Garça',
+  mythic: true,
+  photo: 'Leo.png',
+  face: { cx: .47, cy: .115, size: .42 },
+  cardPos: '50% 9%',
+  element: 'mitico',
+  colors: { primary: '#f4f1ea', secondary: '#ff5fd2', accent: '#ffd23a' },
+  look: {
+    build: 1.05, skin: '#ecc3a8', hair: '#2a1a12', hairStyle: 'swept', beard: null,
+    top: { type: 'jacket', color: '#f4f1ea', inner: '#f4f1ea' }, pants: '#f4f1ea', shoes: '#ecc3a8',
+    extras: ['dobok'],
+  },
+  hp: 165, atk: 21, def: 11,
+  passive: { name: 'Reflexos de Mestre', desc: 'Passiva: 15% de esquiva e +15% de chance de crítico.', mods: { dodge: .15, crit: .15 } },
+  abilities: [
+    { id: 'tapao', name: 'Tapão na Orelha', cost: 0, kind: 'attack', power: 13, vfx: 'earSlap',
+      effect: { type: 'stun', chance: .25 },
+      desc: 'Uma mão gigante estala na orelha do adversário: PÁÁÁ! Ele fica ouvindo um zumbido. 25% de chance de atordoar. Recupera +1 de energia.' },
+    { id: 'pisao', name: 'Pisão no Pé', cost: 3, kind: 'attack', power: 24, vfx: 'footStomp',
+      effect: { type: 'stun', chance: .45 },
+      desc: 'Pula até as nuvens e cai em cima do pé do adversário, que sai pulando de dor. 45% de chance de atordoar.' },
+    { id: 'beliscao', name: 'Beliscão', cost: 4, kind: 'attack', power: 11, hits: 3, vfx: 'pinch',
+      effect: { type: 'burn', chance: 1, turns: 3, dmg: 7 },
+      desc: 'Três beliscões gigantes com torção. A pele fica ardendo por 3 turnos.' },
+    { id: 'garca', name: 'Chute da Garça', cost: 7, kind: 'attack', power: 62, vfx: 'craneKick', ult: true,
+      effect: { type: 'stun', chance: .4 },
+      desc: 'Sobe num pilar de pedra na pose da garça, uma garça de luz gigante surge atrás dele e os dois mergulham num chute que explode em penas. 40% de chance de atordoar.' },
+  ],
+});
+
+CHARACTERS.push({
+  id: 'econogui',
+  name: 'EconoGui',
+  title: 'Economista dos Tritons',
+  photo: 'Econogui.png',
+  face: { cx: .51, cy: .24, size: .34 },
+  cardPos: '50% 20%',
+  element: 'agua',
+  colors: { primary: '#1d2a22', secondary: '#2f8cff', accent: '#e8b36a' },
+  look: {
+    build: 1.05, skin: '#b9845f', hair: '#1a120d', hairStyle: 'short', beard: '#1a120d',
+    top: { type: 'tee', color: '#1d2420' }, pants: '#1a1c22', shoes: '#f2f2f2',
+    extras: ['tritons'],
+  },
+  hp: 115, atk: 15, def: 8,
+  abilities: [
+    { id: 'mare', name: 'A Maré Vai Subir', cost: 0, kind: 'attack', power: 13, vfx: 'tritonWave',
+      effect: { type: 'weaken', amount: .35 },
+      desc: 'Chama o poder dos Tritons: um tridente aparece do nada e invoca uma onda. O próximo ataque do adversário causa 35% menos dano. Recupera +1 de energia.' },
+    { id: 'vitoria-depende', name: 'A Vitória Depende', cost: 3, kind: 'attack', power: 0, vfx: 'itDepends', gamble: true, bigPower: 46, heal: 30, selfDmg: 15,
+      desc: 'Faz uma análise lógica pra ver se compensa vencer. Conclusão: depende. 15% de hit kill, 20% de dano enorme, 10% de se curar, 5% de se machucar e 50% de ficar pensando e não decidir nada.' },
+    { id: 'imprimir', name: 'É Só Imprimir Mais Dinheiro', cost: 4, kind: 'attack', power: 6, vfx: 'moneyPrinter',
+      effect: { type: 'printer', turns: 4, dmg: 10, atk: 2 },
+      desc: 'Liga a máquina de imprimir dinheiro ao lado do adversário: 10 de dano a cada turno dele por 4 turnos, mas a inflação dá +2 de ATK pra ele a cada turno.' },
+    { id: 'onda-tritons', name: 'Onda Gigante dos Tritons', cost: 7, kind: 'attack', power: 44, vfx: 'tsunami', ult: true,
+      desc: 'Os Tritons inteiros surfam numa onda que varre a arena.' },
+  ],
+});
+
+CHARACTERS.push({
+  id: 'alexlei',
+  name: 'Alex Lei',
+  title: 'Mecânico da Phoenix',
+  photo: 'AlexLei.png',
+  face: { cx: .34, cy: .24, size: .36 },
+  cardPos: '30% 22%',
+  element: 'raio',
+  colors: { primary: '#1b2440', secondary: '#ff5a1f', accent: '#ffd23a' },
+  look: {
+    build: 1, skin: '#e8c4a0', hair: '#141010', hairStyle: 'short', beard: null,
+    top: { type: 'tee', color: '#1b2440' }, pants: '#3a4a6a', shoes: '#2a2a2a',
+    extras: ['lanyard', 'drone'],
+  },
+  hp: 120, atk: 16, def: 9,
+  abilities: [
+    { id: 'drones', name: 'Enxame de Drones', cost: 0, kind: 'attack', power: 5, hits: 3, vfx: 'droneSwarm',
+      desc: 'Três drones kamikaze saem zunindo e explodem no adversário. Recupera +1 de energia.' },
+    { id: 'spinner', name: 'Robô de Combate', cost: 3, kind: 'attack', power: 23, vfx: 'combatBot',
+      effect: { type: 'stun', chance: .35 },
+      desc: 'O robô da Phoenix entra acelerando com o tambor girando a mil e arremessa o adversário longe. 35% de chance de atordoar.' },
+    { id: 'torreta', name: 'Torreta de Mísseis', cost: 4, kind: 'attack', power: 9, hits: 4, vfx: 'missileTurret',
+      effect: { type: 'burn', chance: 1, turns: 2, dmg: 6 },
+      desc: 'Uma torreta brota do chão, mira e dispara quatro mísseis teleguiados. Deixa o adversário pegando fogo.' },
+    { id: 'mecha', name: 'PHOENIX MECHA', cost: 7, kind: 'attack', power: 30, hits: 2, vfx: 'phoenixMecha', ult: true,
+      desc: 'As peças voam e montam um robô gigante com asas de fogo atrás dele: um soco-foguete e depois o canhão do peito.' },
+  ],
+});
+
 /* ---------------------------------------------------------------- combos em dupla
    Cada personagem tem 2 parceiros. Com o parceiro vivo no time (na mão ou no
    banco), aparece o botão de combo: o parceiro entra junto e os dois fazem o
@@ -445,6 +575,27 @@ export const COMBOS = [
   { id: 'controle-na-mao', pair: ['johndoe', 'lordv'], name: 'Controle na Mão', power: 13, hits: 4,
     effect: { type: 'stun', chance: .3 },
     desc: 'O Lord V digita o código secreto no controle e o John Doe solta o Kamekamehooooo.' },
+  { id: 'racha-japones', pair: ['joao', 'paulo'], name: 'Racha Japonês', power: 26, hits: 2,
+    effect: { type: 'burn', chance: 1, turns: 3, dmg: 6 },
+    desc: 'O carro do Paulo e o carro japonês do João apostam corrida e os dois batem no inimigo.' },
+  { id: 'prova-de-calculo', pair: ['joao', 'lordv'], name: 'Prova de Cálculo', power: 12, hits: 4,
+    effect: { type: 'stun', chance: .4 },
+    desc: 'O Lord V faz chover questões de cálculo e o João corrige com a régua gigante. 40% de chance de atordoar.' },
+  { id: 'tapao-eletrico', pair: ['leo', 'thiago'], name: 'Tapão Elétrico', power: 14, hits: 3,
+    effect: { type: 'stun', chance: .5 },
+    desc: 'O Thiago carrega a mão do Leo-San com dois raios e o tapão sai eletrificado. 50% de chance de atordoar.' },
+  { id: 'garca-cachoeira', pair: ['leo', 'aoki'], name: 'Garça da Cachoeira', power: 28, hits: 2,
+    desc: 'O tsunami do Aoki leva o adversário e a garça desce de dentro da onda com o chute.' },
+  { id: 'mare-alta', pair: ['econogui', 'aoki'], name: 'Maré Alta', power: 24, hits: 2,
+    effect: { type: 'weaken', amount: .35 },
+    desc: 'O tridente do EconoGui puxa a maré e o Aoki completa com o tsunami. O próximo ataque do adversário causa 35% menos dano.' },
+  { id: 'bolsa-valores', pair: ['econogui', 'paulo'], name: 'Crash da Bolsa', power: 13, hits: 3,
+    desc: 'O Paulo convoca uma reunião de emergência e o EconoGui despeja dinheiro impresso na cabeça do adversário.' },
+  { id: 'curto-circuito', pair: ['alexlei', 'thiago'], name: 'Curto-Circuito Controlado', power: 14, hits: 3,
+    effect: { type: 'stun', chance: .45 },
+    desc: 'O Thiago eletrifica o robô do Alex, que entra soltando raios. 45% de chance de atordoar.' },
+  { id: 'firmware-sexta', pair: ['alexlei', 'daniel'], name: 'Firmware de Sexta', power: 24, hits: 2,
+    desc: 'O Daniel sobe um firmware sem testar na torreta do Alex, que dispara tudo de uma vez.' },
 ];
 
 /* Fases extras contam como o personagem original para os combos. */
@@ -463,15 +614,134 @@ export const RULES = {
   comboCost: 7,
 };
 
+/* ---------------------------------------------------------------- chefões
+   Batalha de Boss: as 3 cartas entram juntas (1 tanque na frente, 2 suportes
+   atrás) e atacam uma de cada vez. O chefe age uma vez por rodada.
+   target: 'one' (prefere o tanque) | 'support' (o suporte mais fraco) | 'weakest' | 'all' | 'self'
+   weight: chance relativa de usar; special: golpes especiais, um a cada `specialEvery` turnos.
+   actions: quantas vezes age por rodada; enrage: abaixo de `below` da vida fica mais forte. */
+export const BOSSES = [
+  {
+    id: 'honrado',
+    boss: true,
+    name: 'O Honrado',
+    title: 'Cavaleiro Real',
+    art: knightPortrait(),
+    face: { cx: .5, cy: .5, size: .5 },
+    cardPos: '50% 40%',
+    element: 'chefe',
+    colors: { primary: '#c9d1da', secondary: '#ffd36a', accent: '#c8102e' },
+    look: { knight: true, scale: 1.8 },
+    difficulty: 3,
+    hp: 700, atk: 22, def: 10,
+    specialEvery: 4,
+    passive: { name: 'Armadura Real', desc: 'Recebe 10% menos dano e resiste a atordoamento e Miguelagem (metade do efeito).', mods: { reduction: .1 } },
+    abilities: [
+      { id: 'corte-real', name: 'Corte Real', kind: 'attack', target: 'one', weight: 3, power: 22, vfx: 'knightSlash',
+        desc: 'Um corte de espada largo e pesado.' },
+      { id: 'investida', name: 'Investida do Cavaleiro', kind: 'attack', target: 'one', weight: 2, power: 25, vfx: 'knightCharge',
+        effect: { type: 'stun', chance: .3 },
+        desc: 'Avança com o escudo na frente. 30% de chance de atordoar.' },
+      { id: 'lanca-luz', name: 'Lança de Luz', kind: 'attack', target: 'one', weight: 2, power: 24, vfx: 'lightSpear',
+        effect: { type: 'burn', chance: 1, turns: 2, dmg: 6 },
+        desc: 'Uma lança de luz desce do céu e queima o alvo.' },
+      { id: 'duelo-honra', name: 'Duelo de Honra', kind: 'attack', target: 'support', weight: 2, power: 28, vfx: 'knightSlash',
+        desc: 'Ignora o tanque e desafia o suporte mais fraco para um duelo.' },
+      { id: 'giro', name: 'Giro da Espada', kind: 'attack', target: 'all', weight: 2, power: 13, vfx: 'knightSpin',
+        desc: 'Gira a espada e acerta o time inteiro.' },
+      { id: 'flechas', name: 'Chuva de Flechas Reais', kind: 'attack', target: 'all', weight: 2, power: 8, hits: 2, vfx: 'arrowRain',
+        desc: 'Os arqueiros do rei cobrem o céu de flechas.' },
+      { id: 'grito', name: 'Grito de Guerra', kind: 'attack', target: 'all', weight: 1, power: 8, vfx: 'warCry',
+        effect: { type: 'stun', chance: .3 },
+        desc: '"POR HONRA!" Pode atordoar qualquer um do time.' },
+      { id: 'muralha', name: 'Muralha Real', kind: 'shield', target: 'self', weight: 1, vfx: 'shield',
+        desc: 'Ergue o escudo real e reduz o próximo dano.' },
+      { id: 'juramento', name: 'Juramento de Honra', kind: 'heal', target: 'self', weight: 1, power: 70, vfx: 'heal', glyphs: ['⚜️', '🛡️', '👑'],
+        desc: 'Renova o juramento e recupera 70 de vida.' },
+      { id: 'estandarte', name: 'Estandarte Real', kind: 'buff', target: 'self', weight: 1, atk: 4, max: 2, vfx: 'royalBanner',
+        desc: 'Finca o estandarte do reino: +4 ATK (acumula 2 vezes).' },
+    ],
+    specials: [
+      { id: 'julgamento', name: 'Julgamento Real', kind: 'attack', target: 'all', power: 24, vfx: 'royalJudgment', ult: true,
+        desc: 'Uma espada dourada do tamanho de uma torre cai do céu no meio do time.' },
+      { id: 'cavalaria', name: 'Cavalaria Fantasma', kind: 'attack', target: 'all', power: 12, hits: 2, vfx: 'phantomCavalry', ult: true,
+        effect: { type: 'leech', ratio: .3 },
+        desc: 'Cavaleiros fantasmas atravessam o time duas vezes. O Honrado recupera 30% do dano.' },
+    ],
+  },
+  {
+    id: 'void',
+    boss: true,
+    pixel: true,
+    name: 'Entity of Void',
+    title: 'A Entidade do Vazio',
+    photo: 'BossVoid.png',
+    face: { cx: .5, cy: .3, size: .4 },
+    cardPos: '50% 35%',
+    element: 'chefe',
+    colors: { primary: '#1e003c', secondary: '#7a2bff', accent: '#ff1a3c' },
+    look: { voxel: true, scale: 1.15 },
+    difficulty: 5,
+    hp: 950, atk: 21, def: 12,
+    actions: 2,
+    specialEvery: 3,
+    enrage: { below: .5, atk: 5, specialEvery: 2 },
+    passive: { name: 'Corpo do Vazio', desc: 'Age duas vezes por rodada, recebe 15% menos dano e resiste a atordoamento e Miguelagem. Abaixo de 50% de vida, o Vazio desperta: fica maior, mais forte e solta especiais com mais frequência.', mods: { reduction: .15 } },
+    abilities: [
+      { id: 'toque', name: 'Toque do Nada', kind: 'attack', target: 'one', weight: 3, power: 18, vfx: 'voidTendril',
+        desc: 'Um tentáculo de pixels atravessa o alvo.' },
+      { id: 'olhar', name: 'Olhar Carmesim', kind: 'attack', target: 'one', weight: 2, power: 19, vfx: 'crimsonGaze',
+        effect: { type: 'stun', chance: .25 },
+        desc: 'Os olhos vermelhos disparam dois lasers. 25% de chance de atordoar.' },
+      { id: 'fragmentar', name: 'Fragmentação', kind: 'attack', target: 'support', weight: 2, power: 22, vfx: 'fragment',
+        desc: 'Desmonta o suporte mais fraco em pixels e monta de volta, todo errado.' },
+      { id: 'devorar', name: 'Devorar', kind: 'attack', target: 'one', weight: 2, power: 17, vfx: 'voidMaw',
+        effect: { type: 'leech', ratio: .6 },
+        desc: 'Uma boca de cubos morde o alvo. O Vazio recupera 60% do dano.' },
+      { id: 'chuva-pixels', name: 'Chuva de Pixels', kind: 'attack', target: 'all', weight: 2, power: 7, hits: 2, vfx: 'pixelRain',
+        desc: 'Cubos do vazio despencam em todo o time, duas vezes.' },
+      { id: 'buraco-negro', name: 'Buraco Negro', kind: 'attack', target: 'all', weight: 2, power: 11, vfx: 'blackHole',
+        desc: 'Um buraco negro puxa o time inteiro e colapsa em cima dele.' },
+      { id: 'eco', name: 'Eco do Vazio', kind: 'attack', target: 'all', weight: 1, power: 7, vfx: 'voidEcho',
+        effect: { type: 'drainAll', amount: 2 },
+        desc: 'Ondas de vazio atravessam o time e sugam 2✦ de energia de cada um.' },
+      { id: 'silencio', name: 'Silêncio Absoluto', kind: 'attack', target: 'all', weight: 1, power: 6, vfx: 'silence',
+        effect: { type: 'stun', chance: .3 },
+        desc: 'Tudo perde a cor e o som. 30% de chance de atordoar cada um.' },
+    ],
+    specials: [
+      { id: 'colapso', name: 'Colapso Dimensional', kind: 'attack', target: 'all', power: 22, vfx: 'dimensionCollapse', ult: true,
+        desc: 'O chão vira pixels, sobe num redemoinho e a dimensão inteira desaba em cima do time.' },
+      { id: 'abismo', name: 'Abismo Eterno', kind: 'attack', target: 'all', power: 12, hits: 2, vfx: 'eternalAbyss', ult: true,
+        effect: { type: 'stun', chance: .2 },
+        desc: 'Dois olhos gigantes se abrem no céu e chovem lasers vermelhos no time.' },
+      { id: 'apagar', name: 'Apagar', kind: 'attack', target: 'weakest', power: 30, vfx: 'erase', ult: true,
+        execute: { below: .3, mult: 3 },
+        desc: 'Uma mão de pixels desce e apaga o mais fraco da existência. Dano triplo em quem está abaixo de 30% de vida.' },
+    ],
+  },
+];
+
 export const byId = id => CHARACTERS.find(c => c.id === id);
+export const bossById = id => BOSSES.find(b => b.id === id);
 export const photoUrl = c => c.art || PHOTO_DIR + c.photo;
 
 /* Personagens com logo no lugar do rosto: recorta o logo e redesenha o retrato. */
-export const artReady = Promise.all(CHARACTERS.filter(c => c.look.entity && c.photo).map(async c => {
-  try {
-    c.logo = await loadLogo(PHOTO_DIR + c.photo);
-    c.art = atmPortrait(c.logo);
-  } catch {
-    console.warn(`Logo não encontrado: ${c.photo}`);
-  }
-}));
+export const artReady = Promise.all([
+  ...CHARACTERS.filter(c => c.look.entity && c.photo).map(async c => {
+    try {
+      c.logo = await loadLogo(PHOTO_DIR + c.photo);
+      c.art = atmPortrait(c.logo);
+    } catch {
+      console.warn(`Logo não encontrado: ${c.photo}`);
+    }
+  }),
+  // chefes feitos de pixel art: a grade de pixels vira o corpo de cubos
+  ...BOSSES.filter(b => b.look.voxel).map(async b => {
+    try {
+      b.voxels = await loadPixelGrid(PHOTO_DIR + b.photo);
+    } catch {
+      console.warn(`Pixel art não encontrada: ${b.photo}`);
+    }
+  }),
+]);

@@ -33,7 +33,7 @@ Amigo na mesma rede Wi-Fi não precisa do link público: use o endereço "Na sua
 
 ## Como jogar
 
-1. Escolha **Jogar contra a CPU** ou **2 jogadores (mesmo PC)**.
+1. Escolha **Jogar contra a CPU**, **2 jogadores (mesmo PC)** ou **⚔️ Batalha de Boss**.
 2. Monte o time: clique em 3 cartas (o número mostra a ordem).
 3. Equipe os itens: até 6 por personagem, sem repetir o mesmo item. São 30 no total: 10 de ataque, 10 de defesa e 10 de assistência. Os ícones aparecem na carta e no painel da batalha. O jogo lembra o último equipamento de cada personagem.
 4. Escolha qual carta invocar. Ela voa até o círculo e o lutador 3D aparece.
@@ -58,6 +58,10 @@ Amigo na mesma rede Wi-Fi não precisa do link público: use o endereço "Na sua
 | Lucas · Skatista das Rochas | Terra | Mega Rampa: uma rampa de pedra brota do chão, ele sobe de skate, dá um 900 no ar e cai em cima do inimigo |
 | Tuba · Inimigo do Floco | Caçador | Fim do Reinado: um tubarão gigante salta do chão e abocanha o inimigo. Único capaz de derrubar o Floquinho (3,5× de dano, nunca erra e cauteriza, sem cura por 3 turnos), mas fraco contra todos os outros |
 | John Doe · O Noob Lendário | Cósmico → Sombra | Arremesso Lunar: voa até a Lua, arranca ela do céu e joga no inimigo, depois se cura e ganha escudo. Começa com pouca vida e, ao ser derrotado, renasce como **John Doe Corrompido** (fase 2) com a vida cheia |
+| João · Lenda das Diferenças Finitas ✨ | Lendário (sem fraqueza) | Espada Tridimensional: distorce o tempo e o espaço, corta o inimigo e chama um carro japonês que explode nele. Também tem Miguelagem (encolhe o inimigo e rouba ATK), Não Incomodar (cura e escudo) e Diferenças Finitas (régua gigante, dano em dobro em quem está com pouca vida) |
+| Leo-San · Mestre da Garça 🐉 | Mítico (sem fraqueza) | Chute da Garça: sobe num pilar de pedra na pose da garça, uma garça de luz gigante surge atrás dele e os dois mergulham num chute que explode em penas. Também tem Tapão na Orelha (PÁÁÁ! e zumbido), Pisão no Pé (cai das nuvens no pé do inimigo) e Beliscão (três beliscões que deixam ardendo). É a carta mais forte do jogo |
+| EconoGui · Economista dos Tritons | Água | Onda Gigante dos Tritons (especial provisório). Também tem A Maré Vai Subir (tridente e onda; o próximo golpe do adversário causa 35% menos), A Vitória Depende (15% hit kill, 20% dano enorme, 10% cura, 5% se machuca, 50% fica pensando) e É Só Imprimir Mais Dinheiro (máquina que tira 10 de vida por turno durante 4 turnos, mas dá +2 de ATK ao adversário a cada turno) |
+| Alex Lei · Mecânico da Phoenix | Raio | PHOENIX MECHA: as peças voam e montam um robô gigante com asas de fogo, que dá um soco-foguete e dispara o canhão do peito. Também tem Enxame de Drones (três drones kamikaze), Robô de Combate (o robô da Phoenix, com tambor giratório e dentes de tubarão, arremessa o adversário) e Torreta de Mísseis (quatro mísseis teleguiados que deixam pegando fogo) |
 
 **Combos em dupla** (🤝): cada personagem faz combo com dois outros. Se o parceiro ainda estiver vivo no seu time (na mão), aparece um botão de combo junto com os poderes. Custa 7✦: o parceiro entra na arena, os dois atacam juntos e ele volta pro banco. O verso de cada carta mostra com quem ela combina, e a montagem do time avisa quais combos você formou.
 
@@ -75,10 +79,38 @@ Amigo na mesma rede Wi-Fi não precisa do link público: use o endereço "Na sua
 | Floquinho + Tuba | Inimigos Íntimos: os rivais brigam numa nuvem de poeira e o inimigo apanha no meio |
 | Tuba + John Doe | Brinquedos Vivos: o John Doe arremessa o Tuba, ele morde e depois vêm os 100 socos |
 | John Doe + Lord V | Controle na Mão: o Lord V digita o código secreto e o John Doe solta o Kamekamehooooo |
+| João + Paulo | Racha Japonês: o carro do Paulo e o carro japonês do João apostam corrida até o inimigo |
+| João + Lord V | Prova de Cálculo: chuva de questões de cálculo e a régua gigante do João |
+| Leo-San + Thiago | Tapão Elétrico: o Thiago carrega a mão do Leo-San com raios e o tapão sai eletrificado |
+| Leo-San + Aoki | Garça da Cachoeira: o tsunami leva o inimigo e a garça desce de dentro da onda |
+| EconoGui + Aoki | Maré Alta: o tridente puxa a maré e o Aoki completa com o tsunami |
+| EconoGui + Paulo | Crash da Bolsa: reunião de emergência e uma chuva de dinheiro impresso |
+| Alex Lei + Thiago | Curto-Circuito Controlado: o Thiago eletrifica o robô de combate, que entra soltando raios |
+| Alex Lei + Daniel | Firmware de Sexta: o Daniel sobe um firmware sem testar e a torreta dispara tudo de uma vez |
 
 **Arenas:** cada partida sorteia uma: Arena Cósmica, Escritório do SVCompras, Cachoeira do Lucas, Trono do Floquinho ou Quarto Gamer do Lord V. No X1 online, os dois jogadores veem a mesma.
 
 **Replay:** quando o último lutador cai, o golpe final se repete em câmera lenta, com faixas de cinema. Dá pra pular.
+
+## Batalha de Boss
+
+No menu, clique em **⚔️ Batalha de Boss** e escolha o chefe. As 3 cartas entram juntas na arena: a 1ª que você escolher é o **tanque** (fica na frente) e as outras duas são **suportes** (ficam atrás).
+
+- Na sua vez, cada carta age uma vez, em sequência: primeiro o tanque, depois os suportes. Cada carta tem a própria energia (+2✦ por rodada).
+- Depois o chefe age. Os golpes únicos acertam o tanque em 60% das vezes e um suporte no resto; alguns golpes acertam o time inteiro.
+- Combos em dupla funcionam com o parceiro que já está em campo.
+- Se o tanque cair, o primeiro suporte vivo vai pra frente. Você vence ao derrubar o chefe e perde se as 3 cartas caírem.
+
+**O Honrado · Cavaleiro Real** (700 de vida). Recebe 10% menos dano e resiste a atordoamento e Miguelagem. Tem 10 habilidades: Corte Real, Investida do Cavaleiro, Lança de Luz, Duelo de Honra (ignora o tanque e ataca o suporte mais fraco), Giro da Espada, Chuva de Flechas Reais, Grito de Guerra, Muralha Real, Juramento de Honra e Estandarte Real (+4 ATK). A cada 4 turnos solta um especial, alternando:
+- **Julgamento Real**: uma espada dourada gigante cai no meio do time;
+- **Cavalaria Fantasma**: cavaleiros fantasmas atravessam o time duas vezes, e ele recupera parte do dano.
+
+**Entity of Void · A Entidade do Vazio** (950 de vida, ★★★★★). O corpo é a própria pixel art da foto: cada pixel virou um cubo. **Age duas vezes por rodada, sempre**, recebe 15% menos dano e resiste a atordoamento e Miguelagem. Abaixo de 50% de vida **o Vazio desperta**: fica maior, ganha +5 ATK e solta especiais a cada 2 turnos. Habilidades: Toque do Nada (tentáculo de pixels), Olhar Carmesim (lasers dos olhos), Fragmentação (desmonta o suporte mais fraco em pixels), Devorar (boca de cubos que rouba vida), Chuva de Pixels, Buraco Negro (puxa o time inteiro), Eco do Vazio (suga 2✦ de cada um) e Silêncio Absoluto (a tela perde a cor). Especiais:
+- **Colapso Dimensional**: o chão vira pixels, sobe num redemoinho e desaba no time, com as cores da tela invertidas;
+- **Abismo Eterno**: dois olhos gigantes se abrem no céu e chovem lasers vermelhos;
+- **Apagar**: uma mão de pixels apaga o mais fraco do time (dano triplo abaixo de 30% de vida).
+
+Os chefes ficam em `BOSSES`, em `js/data.js`.
 
 ## Itens
 

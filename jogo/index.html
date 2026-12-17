@@ -45,9 +45,10 @@
         <button class="btn btn-primary" data-start="cpu">Jogar contra a CPU</button>
         <button class="btn" data-online type="button">🌍 X1 online</button>
         <button class="btn" data-start="pvp">2 jogadores (mesmo PC)</button>
+        <button class="btn btn-boss" data-boss type="button">⚔️ Batalha de Boss</button>
       </div>
       <p class="elements-legend" aria-label="Vantagens de elemento">
-        <span>⚡ Raio</span> › <span>🌊 Água</span> › <span>🔥 Fogo</span> › <span>🌌 Cósmico</span> › <span>🪨 Terra</span> › <span>🌑 Sombra</span> › <span>⚡ Raio</span> · <span>👑 Realeza</span> não tem fraqueza, só o <span>🦈 Tuba</span> a derruba
+        <span>⚡ Raio</span> › <span>🌊 Água</span> › <span>🔥 Fogo</span> › <span>🌌 Cósmico</span> › <span>🪨 Terra</span> › <span>🌑 Sombra</span> › <span>⚡ Raio</span> · <span>👑 Realeza</span> não tem fraqueza, só o <span>🦈 Tuba</span> a derruba · <span>✨ Lendário</span> e <span>🐉 Mítico</span> ficam fora da roda
       </p>
     </div>
     <div class="collection" id="collection" aria-label="Coleção de cartas"></div>
@@ -107,6 +108,17 @@
       <p class="equip-sub">Passe o mouse para ver a arena ao fundo.</p>
       <div class="arena-grid" id="arena-grid"></div>
       <div class="menu-actions"><button class="btn" id="arena-back" type="button">Voltar</button></div>
+    </div>
+  </section>
+
+  <!-- ESCOLHER CHEFE ------------------------------------------------------->
+  <section class="screen" id="screen-boss" hidden>
+    <div class="team-wrap">
+      <p class="eyebrow">Batalha de Boss</p>
+      <h2 class="team-title">Escolha o chefe</h2>
+      <p class="equip-sub">Suas 3 cartas entram juntas: a 1ª é o tanque, as outras dão suporte.</p>
+      <div class="arena-grid boss-grid" id="boss-grid"></div>
+      <div class="menu-actions"><button class="btn" id="boss-back" type="button">Voltar</button></div>
     </div>
   </section>
 

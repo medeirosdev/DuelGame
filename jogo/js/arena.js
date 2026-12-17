@@ -10,6 +10,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { Particles, Smoke, Sparks, Decals, CinematicShader, PT } from './fx.js';
 import { ELEMENTS, photoUrl, baseId } from './data.js';
 import { sfx } from './sfx.js';
@@ -18,7 +19,7 @@ import { THEMES, themeById, mergeStatic } from './themes.js';
 import { PRESETS, AutoQuality } from './quality.js';
 import {
   V, rand, pick, ease, tween, updateTweens, wait, hdr, loadImage, canvasTexture, getTimeScale, setTimeScale, freeze, skinNormal, glowTexture, digitTexture,
-  glowSprite, textSprite, labelSprite, makeCrown, makePhone, galaxyScreen, dispose, reduceMotion,
+  glowSprite, textSprite, labelSprite, makeCrown, makePhone, makeDrone, galaxyScreen, dispose, reduceMotion,
 } from './util.js';
 
 export { wait, setTimeScale, THEMES };
@@ -94,6 +95,8 @@ const ROCK = new THREE.MeshStandardMaterial({ color: 0x6e5238, roughness: 1, fla
 export class Arena {
   constructor(canvas) {
     this.fighters = [null, null];
+    this.squad = new Set(); // batalha de boss: o time inteiro em campo
+    this.bossProps = []; // objetos que ficam até o fim da luta (estandarte)
     this.homes = [V(-3.3, 0, .3), V(3.3, 0, .3)];
     this.sideColors = ['#74f0c4', '#ff5d8f'];
     this.mode = 'menu';
@@ -543,6 +546,8 @@ export class Arena {
     for (const update of this.updaters) update(t, dt);
     this.circles.forEach((c, i) => { c.rotation.z += dt * (i ? -.25 : .25); });
     for (const f of this.fighters) f?.update(t, dt);
+    for (const f of this.squad) if (!this.fighters.includes(f)) f.update(t, dt);
+    for (const o of this.bossProps) o.userData.update?.(t);
     if (this.assists) for (const f of this.assists) f.update(t, dt);
 
     if (Math.random() < dt * 30) {
@@ -597,11 +602,12 @@ export class Arena {
     return this.faces.get(char.id);
   }
 
-  async summon(side, char) {
+  /* Invoca um lutador. Na batalha de boss o time inteiro fica em campo:
+     `home` escolhe o lugar e `squad` mantém os outros do mesmo lado. */
+  async summon(side, char, { home = this.homes[side], squad = false } = {}) {
     const epoch = this.epoch;
     const face = await this.face(char);
     if (epoch !== this.epoch) return null;
-    const home = this.homes[side];
     const color = char.colors.secondary;
     sfx('summon');
 
@@ -614,7 +620,7 @@ export class Arena {
     await tween(900, k => {
       pillarMat.uniforms.uAlpha.value = k;
       pillar.scale.set(1.3 - k * .5, 1, 1.3 - k * .5);
-      circle.material.color.copy(hdr(this.sideColors[side], 1.2 + k * 3));
+      if (!squad) circle.material.color.copy(hdr(this.sideColors[side], 1.2 + k * 3));
       if (Math.random() < .9) {
         const a = rand(0, Math.PI * 2);
         this.particles.emit({
@@ -626,9 +632,15 @@ export class Arena {
     }, ease.inQuad);
 
     if (epoch !== this.epoch) { dispose(pillar); return null; }
-    this.fighters[side]?.remove(); // nunca deixa um lutador órfão no mesmo lado
-    const fighter = new Fighter(this, char, side, face);
-    this.fighters[side] = fighter;
+    let fighter;
+    if (squad) {
+      fighter = new Fighter(this, char, side, face, home);
+      this.squad.add(fighter);
+    } else {
+      this.fighters[side]?.remove(); // nunca deixa um lutador órfão no mesmo lado
+      fighter = new Fighter(this, char, side, face);
+      this.fighters[side] = fighter;
+    }
     this.particles.burst(home.clone().add(V(0, 1, 0)), 220, { speed: 7, colors: [color, '#ffffff', char.colors.primary], size: .16, life: 1.1, drag: 2.2 });
     this.shockwave(home, color, 5);
     this.lightFlash(home.clone().add(V(0, 2, 1)), color, 120, 700);
@@ -638,7 +650,7 @@ export class Arena {
     tween(700, k => {
       pillarMat.uniforms.uAlpha.value = 1 - k;
       pillar.scale.set(.8 - k * .7, 1, .8 - k * .7);
-      circle.material.color.copy(hdr(this.sideColors[side], 4.2 - k * 3));
+      if (!squad) circle.material.color.copy(hdr(this.sideColors[side], 4.2 - k * 3));
     }).then(() => dispose(pillar));
     await spawning;
     return fighter;
@@ -647,6 +659,12 @@ export class Arena {
   clear() {
     this.epoch++;
     if (this.assists) { for (const f of this.assists) f.remove(); this.assists.clear(); }
+    for (const f of this.squad) f.remove();
+    this.squad.clear();
+    for (const o of this.bossProps) dispose(o);
+    this.bossProps.length = 0;
+    this.printers?.forEach(p => p && dispose(p));
+    this.printers = [null, null];
     this.decals.clear();
     this.cinemaShot = null;
     this.tint(null, 0, 200);
@@ -691,6 +709,7 @@ export class Arena {
     const f = this.fighters[side];
     if (!f) return;
     await f.die();
+    this.squad.delete(f);
     if (this.fighters[side] === f) this.fighters[side] = null;
   }
 
@@ -761,7 +780,7 @@ export class Arena {
     }
   }
 
-  explode(pos, { scale = 1, colors = FIRE } = {}) {
+  explode(pos, { scale = 1, colors = FIRE, smoke = 1 } = {}) {
     sfx(scale > 1.6 ? 'bigExplosion' : 'explosion');
     const s = scale;
     // 1. clarão branco no centro
@@ -780,7 +799,7 @@ export class Arena {
     // 4. faíscas em rastro
     this.sparks.burst(pos, Math.round(70 * s), { speed: 14 * s, colors: ['#fff3c4', '#ffb03a', '#ff7a1a'], life: .7, gravity: 12, len: .045 });
     // 5. fumaça escura subindo depois do fogo
-    this.smoke.burst(pos.clone().add(V(0, .3, 0)), Math.round(22 * s), { speed: 2.6 * s, color: '#241e1c', size: 1.5 * s, life: 2.6, alpha: .75, up: 1.2, spread: .6 * s });
+    if (smoke > 0) this.smoke.burst(pos.clone().add(V(0, .3, 0)), Math.round(22 * s * smoke), { speed: 2.6 * s, color: '#241e1c', size: 1.5 * s, life: 2.6, alpha: .75, up: 1.2, spread: .6 * s });
     this.shockwave(pos, colors[1], 6 * s, 650, 1.1);
     this.shockwave(pos, '#ffffff', 3.5 * s, 350, 1.2);
     this.decals.add(pos, { kind: 'scorch', size: 2.6 * s, life: 7 });
@@ -940,7 +959,8 @@ export class Arena {
     return g;
   }
 
-  makeCar() {
+  makeCar({ jdm = false } = {}) {
+    const lights = jdm ? .55 : 1.1;
     const g = new THREE.Group();
     const paint = new THREE.MeshStandardMaterial({ color: '#f1f1f4', metalness: .6, roughness: .25 });
     const glass = new THREE.MeshStandardMaterial({ color: '#1b2a3a', metalness: .9, roughness: .1 });
@@ -951,10 +971,25 @@ export class Arena {
     add(new THREE.BoxGeometry(1.25, .06, 1.08), paint, -.15, 1.2, 0);
     for (const x of [-.78, .78]) for (const z of [-.58, .58]) add(new THREE.CylinderGeometry(.27, .27, .2, 20), tire, x, .27, z).rotation.x = Math.PI / 2;
     for (const z of [-.38, .38]) {
-      const head = glowSprite('#fff4c4', 1.1, 3); head.position.set(1.22, .55, z); g.add(head);
+      const head = glowSprite('#fff4c4', lights, 3); head.position.set(1.22, .55, z); g.add(head);
       const tail = glowSprite('#ff2a2a', .7, 3); tail.position.set(-1.22, .55, z); g.add(tail);
     }
     add(new THREE.BoxGeometry(.04, .12, .5), new THREE.MeshStandardMaterial({ color: '#ffd84a' }), 1.21, .4, 0);
+    if (jdm) {
+      // carro japonês "panda": capô e teto pretos, aerofólio e nome do João em katakana na porta
+      const black = new THREE.MeshStandardMaterial({ color: '#0d0d10', metalness: .5, roughness: .3 });
+      add(new THREE.BoxGeometry(.95, .04, 1.17), black, .73, .76, 0);
+      add(new THREE.BoxGeometry(1.27, .07, 1.1), black, -.15, 1.21, 0);
+      for (const z of [-.42, .42]) add(new THREE.BoxGeometry(.06, .22, .06), black, -1.08, .86, z);
+      add(new THREE.BoxGeometry(.32, .05, 1.2), black, -1.1, .98, 0);
+      const door = canvasTexture(256, 64, (c, w, h) => {
+        c.fillStyle = '#0d0d10'; c.font = 'bold 34px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+        c.fillText('ジョアン 頭文字J', w / 2, h / 2);
+      });
+      const decal = new THREE.MeshStandardMaterial({ map: door, transparent: true, roughness: .4 });
+      add(new THREE.PlaneGeometry(1.1, .27), decal, 0, .52, .58);
+      add(new THREE.PlaneGeometry(1.1, .27), decal, 0, .52, -.58).rotation.y = Math.PI;
+    }
     return g;
   }
 
@@ -2076,6 +2111,2184 @@ export class Arena {
     caster.posing = false;
   }
 
+
+  /* ---------------------------------------------------------------- João */
+
+  /* Miguelagem: puxa a força do adversário para a mão do João. */
+  async playMiguel(caster, target, onHit) {
+    const gold = caster.char.colors.secondary;
+    const stolen = target.char.colors.secondary;
+    const arm = caster.punchArm();
+    const hi = caster.arms.indexOf(arm);
+    caster.posing = true;
+    sfx('whoosh');
+    await tween(220, k => { arm.pivot.rotation.x = -1.45 * k; }, ease.outQuad);
+    sfx('charge');
+    let hit = false;
+    await tween(950, (k, t) => {
+      const hand = caster.hand(hi);
+      for (let n = 0; n < 5; n++) {
+        const p = target.chest().add(V(rand(-.6, .6), rand(-.9, .9), rand(-.4, .4)));
+        this.particles.emit({ pos: p, vel: hand.clone().sub(p).multiplyScalar(2.2), color: stolen, color2: gold, intensity: 2.6, size: rand(.07, .16), life: .45 });
+      }
+      target.squash(1 - Math.sin(t * Math.PI * 6) * .08 * (1 - t));
+      if (!hit && t > .2) {
+        hit = true;
+        onHit(0);
+        this.sparks.burst(target.chest(), 30, { speed: 9, colors: [stolen, '#ffffff'], life: .4, gravity: 4, len: .04 });
+        this.flash(gold, .12, 150);
+      }
+    }, ease.linear);
+    target.squash(1);
+    const hand = caster.hand(hi);
+    this.implode(hand, gold, 1.4, 350);
+    this.particles.burst(caster.chest(), 90, { speed: 4, colors: [gold, '#ffffff', stolen], size: .13, life: .8, drag: 2, kind: PT.star, spin: 4 });
+    this.shockwave(caster.feet(), gold, 3.5);
+    this.popText(caster.side, 'Miguelou! 🤏', 'super');
+    await tween(260, k => { arm.pivot.rotation.x = -1.45 * (1 - k); }, ease.inOut);
+    caster.posing = false;
+  }
+
+  makeRuler(len = 7) {
+    const g = new THREE.Group();
+    const face = canvasTexture(1024, 128, (c, w, h) => {
+      c.fillStyle = '#f6c945'; c.fillRect(0, 0, w, h);
+      c.fillStyle = '#1a1406';
+      for (let i = 0; i <= 100; i++) {
+        const x = 12 + i * (w - 24) / 100;
+        const tall = i % 10 === 0 ? 46 : i % 5 === 0 ? 32 : 20;
+        c.fillRect(x - 1.5, 0, 3, tall);
+        if (i % 10 === 0) { c.font = 'bold 26px sans-serif'; c.textAlign = 'center'; c.fillText(String(i / 10), x, 76); }
+      }
+      c.font = 'bold 30px monospace'; c.textAlign = 'right';
+      c.fillText('Δf = f(x+h) − f(x)', w - 20, 116);
+    });
+    const plain = new THREE.MeshStandardMaterial({ color: '#d9a92c', metalness: .3, roughness: .4 });
+    const printed = new THREE.MeshStandardMaterial({ map: face, metalness: .2, roughness: .35, emissive: '#ffd36a', emissiveIntensity: .12 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(len, .9, .1), [plain, plain, plain, plain, printed, printed]);
+    body.castShadow = true;
+    g.add(body);
+    const edge = new THREE.LineSegments(new THREE.EdgesGeometry(body.geometry), new THREE.LineBasicMaterial({ color: hdr('#ffe9a0', 3) }));
+    g.add(edge);
+    return g;
+  }
+
+  /* Diferenças Finitas: régua gigante mede o adversário e desce na cabeça dele. */
+  async playFiniteDiff(caster, target, onHit) {
+    const gold = '#ffd36a';
+    await caster.castStart(gold, { rise: .3, ms: 450 });
+    const ruler = this.makeRuler();
+    const top = target.headPos().add(V(0, 1.2, 0));
+    ruler.position.copy(caster.headPos().add(V(0, 2.2, 0)));
+    ruler.scale.setScalar(.01);
+    this.scene.add(ruler);
+    sfx('summon');
+    this.implode(ruler.position, gold, 3, 450);
+    const formulas = ['Δf = f(x+h) − f(x)', 'h = 0,001', 'Δ²f(x)', 'erro = O(h²)'].map((txt, i) => {
+      const l = labelSprite(txt, i % 2 ? '#ffd36a' : '#ff8a5b', .5);
+      l.position.copy(caster.headPos().add(V(Math.cos(i * 1.6) * 2.2, 1 + i * .45, Math.sin(i * 1.6) * 1.2)));
+      this.scene.add(l);
+      return l;
+    });
+    await tween(500, (k, t) => { ruler.scale.setScalar(.01 + k * .99); ruler.rotation.z = (1 - k) * Math.PI * 2; }, ease.outBack);
+    caster.castEnd();
+    // vai até o alvo e mede de cima a baixo
+    const from = ruler.position.clone();
+    const side = target.side === 0 ? -1 : 1;
+    const measure = target.feet().add(V(side * -.2, 1.6, .9));
+    sfx('whoosh');
+    await tween(450, k => { ruler.position.lerpVectors(from, measure, k); ruler.rotation.z = k * Math.PI / 2; }, ease.inOut);
+    this.cinema(target.home.clone().add(V(-side * 3, 2.4, 6)), target.chest());
+    const laser = new THREE.Mesh(new THREE.PlaneGeometry(2.4, .05), new THREE.MeshBasicMaterial({ color: hdr('#ff2b2b', 3), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    laser.rotation.x = -Math.PI / 2;
+    this.scene.add(laser);
+    await tween(700, (k, t) => {
+      laser.position.copy(target.feet()).add(V(0, 3 * (1 - t) + .1, .1));
+      laser.material.opacity = Math.sin(t * Math.PI);
+    }, ease.linear);
+    dispose(laser);
+    this.popText(target.side, 'Δx calculado ✔', 'info');
+    // sobe e desce como um martelo
+    this.cinema(null);
+    const high = top.clone().add(V(0, 5, 0));
+    sfx('incoming');
+    await tween(380, k => { ruler.position.lerpVectors(measure, high, k); ruler.rotation.z = Math.PI / 2 * (1 - k); }, ease.outCubic);
+    formulas.forEach(dispose);
+    await wait(120);
+    await tween(220, k => { ruler.position.lerpVectors(high, top, k); }, ease.inCubic);
+    sfx('slam'); sfx('bigExplosion');
+    onHit(0);
+    this.impact(target.chest(), 2);
+    this.shockwave(target.feet(), gold, 7);
+    this.decals.add(target.feet(), { kind: 'crack', size: 5, life: 7 });
+    this.debris(target.feet().setY(.4), 12, { speed: 8, size: .3 });
+    this.particles.burst(top, 140, { speed: 8, colors: [gold, '#ffffff', '#ff8a5b'], size: .14, life: .8, drag: 2 });
+    this.dust(target.feet(), 40, 1.4);
+    target.squash(.45);
+    await tween(700, (k, t) => {
+      ruler.rotation.x = Math.sin(t * 22) * .25 * (1 - t);
+      target.squash(.45 + .55 * k);
+    }, ease.outQuad);
+    await tween(300, k => { ruler.scale.setScalar(1 - k); ruler.position.y += .05; }, ease.inQuad);
+    dispose(ruler);
+  }
+
+  /* Espada de três lâminas cruzadas, com um tesserato girando em volta. */
+  makeSword() {
+    const g = new THREE.Group();
+    const blade = new THREE.MeshStandardMaterial({ color: '#3a2a7a', metalness: .8, roughness: .2, emissive: '#8f73ff', emissiveIntensity: 1.6 });
+    const shape = new THREE.Shape();
+    shape.moveTo(-.11, 0); shape.lineTo(-.09, 2.7); shape.lineTo(0, 3.25); shape.lineTo(.09, 2.7); shape.lineTo(.11, 0); shape.closePath();
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: .03, bevelEnabled: false });
+    geo.translate(0, 0, -.015);
+    const edges = new THREE.EdgesGeometry(geo);
+    const edgeMat = new THREE.LineBasicMaterial({ color: hdr('#5ff0ff', 4) });
+    for (let i = 0; i < 3; i++) {
+      const b = new THREE.Mesh(geo, blade);
+      b.rotation.y = i * Math.PI / 3;
+      b.position.y = .25;
+      const e = new THREE.LineSegments(edges, edgeMat);
+      e.rotation.y = i * Math.PI / 3;
+      e.position.y = .25;
+      g.add(b, e);
+    }
+    const gold = new THREE.MeshStandardMaterial({ color: '#ffd36a', metalness: 1, roughness: .25, emissive: '#ffb627', emissiveIntensity: .3 });
+    const guard = new THREE.Mesh(new THREE.TorusGeometry(.32, .06, 10, 32), gold);
+    guard.rotation.x = Math.PI / 2;
+    guard.position.y = .22;
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(.06, .06, .5, 12), new THREE.MeshStandardMaterial({ color: '#141018', roughness: .6 }));
+    handle.position.y = -.05;
+    const pommel = new THREE.Mesh(new THREE.OctahedronGeometry(.11), gold);
+    pommel.position.y = -.34;
+    g.add(guard, handle, pommel);
+    const glow = glowSprite('#7b5cff', 2.6, 1.1);
+    glow.position.y = 1.9;
+    g.add(glow);
+    // tesserato: dois cubos de arame girando um dentro do outro
+    const tess = new THREE.Group();
+    const cubeMat = new THREE.LineBasicMaterial({ color: hdr('#b18cff', 3), transparent: true, opacity: .8 });
+    const outer = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(.9, .9, .9)), cubeMat);
+    const inner = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(.45, .45, .45)), cubeMat);
+    tess.add(outer, inner);
+    tess.position.y = 1.9;
+    g.add(tess);
+    g.userData.spin = t => {
+      outer.rotation.set(t * 1.3, t * .9, 0);
+      inner.rotation.set(-t * 2, 0, t * 1.6);
+      const s = 1 + Math.sin(t * 4) * .15;
+      inner.scale.setScalar(s);
+    };
+    g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    g.userData.size = 1.35;
+    return g;
+  }
+
+  /* Carro japonês: entra derrapando, para colado no alvo, pisca e explode. */
+  async jdmCar(caster, target, onHit, { camera = true } = {}) {
+    const dirSign = target.home.x > caster.home.x ? 1 : -1;
+    const car = this.makeCar({ jdm: true });
+    car.scale.setScalar(1.35);
+    const stop = target.feet().add(V(0, 0, 1.6));
+    const start = stop.clone().add(V(dirSign * 16, 0, 5));
+    car.position.copy(start);
+    this.scene.add(car);
+    if (camera) this.cinema(stop.clone().add(V(-dirSign * 4, 1.6, 7)), stop.clone().add(V(0, .9, 0)));
+    sfx('engine');
+    sfx('whoosh');
+    const heading = Math.atan2(-(stop.z - start.z), stop.x - start.x);
+    await tween(1300, (k, t) => {
+      car.position.lerpVectors(start, stop, k);
+      // drift: anda de lado, a traseira escorregando
+      car.rotation.y = heading + Math.sin(Math.min(1, t * 1.4) * Math.PI) * -.9 * dirSign + (t > .8 ? (t - .8) * 4 * dirSign : 0);
+      car.rotation.z = Math.sin(t * 30) * .01;
+      for (const z of [-.5, .5]) {
+        const rear = V(-1.05 * 1.35, .2, z * 1.35).applyEuler(car.rotation).add(car.position);
+        if (Math.random() < .6) this.smoke.emit({ pos: rear, vel: V(rand(-.5, .5), rand(.4, 1), rand(-.5, .5)), color: '#d9d9e0', size: rand(.6, 1.1), life: 1.1, alpha: .32 });
+      }
+      if (Math.random() < .5) this.sparks.burst(car.position.clone().add(V(0, .1, 0)), 2, { speed: 5, colors: ['#ffd36a', '#ffffff'], life: .25, gravity: 8, len: .03 });
+    }, ease.outCubic);
+    this.decals.add(stop, { kind: 'scorch', size: 3, life: 8 });
+    this.popText(target.side, 'ジョアン!', 'crit');
+    // bipa duas vezes antes de explodir
+    const blink = glowSprite('#ff2b2b', 5, 3);
+    blink.position.copy(car.position).add(V(0, 1.2, 0));
+    this.scene.add(blink);
+    for (let i = 0; i < 3; i++) {
+      blink.visible = true; sfx('denied'); this.lightFlash(blink.position, '#ff2b2b', 40, 180);
+      await wait(200);
+      blink.visible = false;
+      await wait(140);
+    }
+    dispose(blink);
+    sfx('bigExplosion'); sfx('crash');
+    onHit(0);
+    const at = car.position.clone().add(V(0, .8, 0));
+    this.explode(at, { scale: 3, smoke: .35 });
+    this.impact(at, 2.5);
+    this.flash('#ffb03a', .55, 400);
+    this.decals.add(stop, { kind: 'crack', size: 6, life: 9 });
+    this.debris(at, 14, { speed: 11, size: .25, material: new THREE.MeshStandardMaterial({ color: '#f1f1f4', metalness: .6, roughness: .3 }) });
+    this.debris(at, 8, { speed: 9, size: .22, material: new THREE.MeshStandardMaterial({ color: '#0d0d10', metalness: .5, roughness: .3 }) });
+    if (camera) this.cinema(null);
+    const flyFrom = car.position.clone();
+    await tween(1000, (k, t) => {
+      car.position.set(flyFrom.x - dirSign * k * 3, flyFrom.y + Math.sin(t * Math.PI) * 7, flyFrom.z - k * 8);
+      car.rotation.x += .18; car.rotation.z += .12;
+      car.scale.setScalar(1.35 * (1 - t * .7));
+      if (Math.random() < .3) this.smoke.emit({ pos: car.position.clone(), vel: V(0, 1, 0), color: '#3a3434', size: 1.1, life: .9, alpha: .3 });
+    }, ease.outQuad);
+    dispose(car);
+  }
+
+  /* Espada Tridimensional: distorce tempo e espaço, corta e chama o carro japonês. */
+  async playDimensionSword(caster, target, onHit) {
+    const violet = '#7b5cff';
+    const cine = this.cine.uniforms;
+    if (caster.posing) await caster.castEnd(); // desce da carga do golpe supremo
+    const arm = caster.punchArm();
+    const hi = caster.arms.indexOf(arm);
+    caster.posing = true;
+    this.darken(true, 500);
+    this.tint('#120830', .32, 500);
+    // 1. a espada se materializa na mão
+    const sword = this.makeSword();
+    this.scene.add(sword);
+    const side = caster.side === 0 ? 1 : -1;
+    this.cinema(caster.home.clone().add(V(side * 2.4, 2.6, 5)), caster.chest().add(V(0, 1.2, 0)));
+    sfx('charge');
+    const hold = t => {
+      sword.position.copy(caster.hand(hi));
+      sword.rotation.set(0, 0, -side * .15);
+      sword.userData.spin(t * 3);
+    };
+    await tween(250, k => { arm.pivot.rotation.x = -2.9 * k; }, ease.outQuad);
+    await tween(900, (k, t) => {
+      hold(t);
+      sword.scale.setScalar(Math.max(.01, k) * sword.userData.size);
+      for (let n = 0; n < 3; n++) {
+        const off = V(rand(-1, 1), rand(-.5, 2), rand(-1, 1)).normalize().multiplyScalar(rand(1.2, 2.4));
+        const at = sword.position.clone().add(V(0, 1.6, 0));
+        this.particles.emit({ pos: at.clone().add(off), vel: off.clone().multiplyScalar(-2.6), color: '#ffffff', color2: violet, intensity: 2.6, size: rand(.06, .14), life: .4 });
+      }
+    }, ease.outBack);
+    this.implode(sword.position.clone().add(V(0, 1.6, 0)), violet, 2.5, 400);
+    this.popText(caster.side, 'Espada Tridimensional!', 'crit');
+    // 2. o tempo para e o espaço entorta
+    const ts = getTimeScale();
+    const grid = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 3), new THREE.MeshBasicMaterial({ color: hdr(violet, 2), wireframe: true, transparent: true, opacity: .5, blending: THREE.AdditiveBlending, depthWrite: false }));
+    grid.position.copy(target.chest());
+    this.scene.add(grid);
+    this.cinema(V(0, 3.4, 11), target.chest());
+    sfx('rumble'); sfx('siren');
+    this.popText(target.side, 'O tempo parou…', 'warn');
+    const center = target.chest().project(this.camera);
+    await tween(1100, (k, t) => {
+      hold(t + 1);
+      grid.scale.setScalar(9 - k * 7.5);
+      grid.rotation.y += .02; grid.rotation.x += .01;
+      grid.material.opacity = .15 + k * .5;
+      cine.uCenter.value.set(center.x * .5 + .5, center.y * .5 + .5);
+      cine.uAberration.value = .004 + .008 * Math.sin(t * Math.PI);
+      cine.uZoomBlur.value = .022 * Math.sin(t * Math.PI);
+      // o alvo entorta como se o espaço em volta dele dobrasse
+      target.body.rotation.z = Math.sin(t * 9) * .18;
+      target.squash(1 + Math.sin(t * 13) * .22);
+    }, ease.inOut);
+    setTimeScale(ts * .3);
+    // 3. teleporte e corte
+    const home = caster.home.clone();
+    const behind = target.home.clone().add(V(side * -1.6, 0, .8));
+    this.particles.burst(caster.chest(), 120, { speed: 6, colors: [violet, '#ffffff', '#5ff0ff'], size: .13, life: .5, drag: 3 });
+    sfx('whoosh');
+    caster.root.position.copy(behind);
+    caster.root.rotation.y = caster.facing;
+    this.particles.burst(caster.chest(), 120, { speed: 6, colors: [violet, '#ffffff', '#5ff0ff'], size: .13, life: .5, drag: 3 });
+    const slash = new THREE.Mesh(new THREE.RingGeometry(1.9, 2.15, 48, 1, 0, Math.PI), new THREE.MeshBasicMaterial({ color: hdr('#e8e0ff', 2.4), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    slash.position.copy(target.chest());
+    slash.rotation.z = -side * .8;
+    this.scene.add(slash);
+    await tween(260, (k, t) => {
+      hold(t);
+      arm.pivot.rotation.x = -2.9 + k * 3.4;
+      sword.rotation.x = k * 2.4;
+      slash.material.opacity = Math.sin(t * Math.PI);
+      slash.scale.setScalar(.6 + k * .8);
+    }, ease.outCubic);
+    sfx('shatter'); sfx('crit');
+    onHit(0);
+    target.body.rotation.z = 0;
+    target.squash(1);
+    this.impact(target.chest(), 2.2);
+    this.flash('#e8e0ff', .3, 200);
+    this.sparks.burst(target.chest(), 60, { speed: 14, colors: ['#ffffff', violet, '#5ff0ff'], life: .5, gravity: 4, len: .05 });
+    // uma fenda no espaço fica aberta por um instante
+    const rift = new THREE.Mesh(new THREE.PlaneGeometry(.06, 4.2), new THREE.MeshBasicMaterial({ color: hdr('#e8e0ff', 2.2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+    rift.position.copy(target.chest());
+    rift.rotation.z = -side * .8;
+    this.scene.add(rift);
+    await tween(500, (k, t) => {
+      slash.material.opacity = 1 - k;
+      rift.scale.x = 1 + Math.sin(t * Math.PI) * 2.5;
+      rift.material.opacity = 1 - k * .7;
+    }, ease.outQuad);
+    setTimeScale(ts);
+    dispose(slash); dispose(grid);
+    this.shockwave(target.feet(), violet, 8, 700, 2.4);
+    // 4. volta pra casa e a espada some
+    this.particles.burst(caster.chest(), 80, { speed: 5, colors: [violet, '#ffffff'], size: .12, life: .5, drag: 3 });
+    caster.root.position.copy(home);
+    caster.root.rotation.y = caster.facing;
+    await tween(350, (k, t) => {
+      hold(t);
+      sword.scale.setScalar((1 - k) * sword.userData.size);
+      rift.material.opacity = .3 * (1 - k);
+      arm.pivot.rotation.x = .5 * (1 - k);
+    }, ease.inQuad);
+    dispose(sword); dispose(rift);
+    this.tint(null, 0, 500);
+    this.darken(false, 500);
+    caster.posing = false;
+    // 5. o carro japonês
+    await wait(150);
+    await this.jdmCar(caster, target, () => onHit(1));
+  }
+
+
+
+
+
+  /* ---------------------------------------------------------------- Alex Lei */
+
+  /* Enxame de Drones: três drones kamikaze em curva até o alvo. */
+  async playDroneSwarm(caster, target, onHit, hits) {
+    const orange = caster.char.colors.secondary;
+    await caster.castStart(orange, { rise: .1, ms: 300 });
+    caster.castEnd();
+    sfx('engine');
+    const drones = Array.from({ length: hits }, (_, i) => {
+      const d = makeDrone(orange);
+      d.scale.setScalar(1.3);
+      d.position.copy(caster.headPos()).add(V(rand(-.4, .4), .8, 0));
+      this.scene.add(d);
+      return d;
+    });
+    await Promise.all(drones.map((d, i) => wait(i * 220).then(async () => {
+      const from = d.position.clone();
+      const to = target.chest().add(V(rand(-.3, .3), rand(-.2, .4), .3));
+      const ctrl = from.clone().lerp(to, .5).add(V(0, 2 + i * .6, (i - 1) * 2.2));
+      const curve = new THREE.QuadraticBezierCurve3(from, ctrl, to);
+      sfx('whoosh');
+      await tween(650, (k, t) => {
+        d.position.copy(curve.getPoint(k));
+        const ahead = curve.getPoint(Math.min(1, k + .05));
+        d.lookAt(ahead);
+        d.userData.spin(t * 10);
+        this.particles.emit({ pos: d.position.clone(), vel: V(0, .3, 0), color: '#ffffff', color2: orange, intensity: 1.6, size: .1, life: .25 });
+      }, ease.inQuad);
+      sfx('explosion');
+      onHit(i);
+      this.explode(to, { scale: .7, colors: [orange, '#ffd23a', '#ffffff', '#ff2b2b'], smoke: .2 });
+      this.sparks.burst(to, 30, { speed: 10, colors: ['#ffffff', orange], life: .4, gravity: 8, len: .04 });
+      d.removeFromParent();
+    })));
+  }
+
+  /* O robô de combate da foto: cunha preta, tambor vermelho e dentes de tubarão. */
+  makeCombatBot() {
+    const g = new THREE.Group();
+    const black = new THREE.MeshStandardMaterial({ color: '#141418', metalness: .5, roughness: .45 });
+    const red = new THREE.MeshStandardMaterial({ color: '#d61a1a', metalness: .3, roughness: .35, emissive: '#4a0000', emissiveIntensity: .4 });
+    const steel = new THREE.MeshStandardMaterial({ color: '#c9d1da', metalness: 1, roughness: .2 });
+    const shape = new THREE.Shape();
+    shape.moveTo(-1, 0); shape.lineTo(1, 0); shape.lineTo(1.1, .25); shape.lineTo(.6, .55); shape.lineTo(-1, .55); shape.closePath();
+    const chassis = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: 1.3, bevelEnabled: true, bevelSize: .04, bevelThickness: .04, bevelSegments: 2 }), black);
+    chassis.geometry.translate(0, 0, -.65);
+    chassis.castShadow = true;
+    g.add(chassis);
+    // dentes de tubarão e a bandeira do Brasil nas laterais
+    const teeth = canvasTexture(256, 64, (c, w, h) => {
+      c.fillStyle = '#141418'; c.fillRect(0, 0, w, h);
+      c.fillStyle = '#ffffff';
+      for (let x = 0; x < w; x += 22) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x + 11, 30); c.lineTo(x + 22, 0); c.fill(); }
+      c.fillStyle = '#c8102e'; c.fillRect(0, 44, w, 8);
+    });
+    for (const z of [-.69, .69]) {
+      const side = new THREE.Mesh(new THREE.PlaneGeometry(2, .5), new THREE.MeshStandardMaterial({ map: teeth, roughness: .5 }));
+      side.position.set(0, .27, z);
+      if (z < 0) side.rotation.y = Math.PI;
+      g.add(side);
+    }
+    const flag = canvasTexture(96, 64, (c, w, h) => {
+      c.fillStyle = '#009c3b'; c.fillRect(0, 0, w, h);
+      c.fillStyle = '#ffdf00'; c.beginPath(); c.moveTo(w / 2, 6); c.lineTo(w - 8, h / 2); c.lineTo(w / 2, h - 6); c.lineTo(8, h / 2); c.fill();
+      c.fillStyle = '#002776'; c.beginPath(); c.arc(w / 2, h / 2, 14, 0, Math.PI * 2); c.fill();
+    });
+    const fl = new THREE.Mesh(new THREE.PlaneGeometry(.4, .27), new THREE.MeshStandardMaterial({ map: flag }));
+    fl.rotation.x = -Math.PI / 2;
+    fl.position.set(-.5, .565, .3);
+    g.add(fl);
+    // tambor giratório na frente
+    const drum = new THREE.Group();
+    drum.position.set(1.05, .32, 0);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(.26, .26, 1, 20), red);
+    barrel.rotation.x = Math.PI / 2;
+    drum.add(barrel);
+    for (const z of [-.55, .55]) {
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(.2, .2, .1, 16), steel);
+      cap.rotation.x = Math.PI / 2;
+      cap.position.z = z;
+      drum.add(cap);
+    }
+    for (let i = 0; i < 2; i++) {
+      const tooth = new THREE.Mesh(new THREE.BoxGeometry(.12, .12, .9), steel);
+      tooth.position.set(Math.cos(i * Math.PI) * .28, Math.sin(i * Math.PI) * .28, 0);
+      drum.add(tooth);
+    }
+    g.add(drum);
+    g.userData.drum = drum;
+    const eye = glowSprite('#ff5a1f', .5, 2);
+    eye.position.set(.7, .5, 0);
+    g.add(eye);
+    return g;
+  }
+
+  async playCombatBot(caster, target, onHit) {
+    const orange = caster.char.colors.secondary;
+    const dir = target.home.x > caster.home.x ? 1 : -1;
+    const bot = this.makeCombatBot();
+    bot.scale.setScalar(1.2);
+    bot.rotation.y = dir > 0 ? 0 : Math.PI;
+    const start = caster.home.clone().add(V(dir * 1.4, 0, 1.4));
+    bot.position.copy(start).add(V(0, 8, 0));
+    this.scene.add(bot);
+    this.popText(caster.side, 'Liga o tambor!', 'info');
+    sfx('whoosh');
+    await tween(380, k => { bot.position.y = 8 * (1 - k); }, ease.inCubic);
+    sfx('slam');
+    this.dust(start, 24, .8);
+    this.shockwave(start, orange, 3);
+    // o tambor acelera até virar um borrão
+    sfx('engine');
+    await tween(700, (k, t) => {
+      bot.userData.drum.rotation.z -= .1 + k * 1.2;
+      bot.position.y = Math.abs(Math.sin(t * 60)) * .03 * k;
+      if (Math.random() < k) this.sparks.burst(bot.position.clone().add(V(dir * 1.3, .3, rand(-.4, .4))), 3, { speed: 6, colors: ['#ffd23a', '#ffffff'], life: .3, gravity: 9, len: .03 });
+    }, ease.inQuad);
+    // arranca até o alvo
+    this.cinema(target.home.clone().add(V(-dir * 3.4, 1.2, 4.5)), target.feet().add(V(0, .8, 0)));
+    const end = target.home.clone().add(V(-dir * 1.6, 0, .2));
+    const from = bot.position.clone().setY(0);
+    sfx('engine');
+    await tween(420, (k, t) => {
+      bot.position.lerpVectors(from, end, k);
+      bot.userData.drum.rotation.z -= 1.3;
+      this.sparks.burst(bot.position.clone().add(V(-dir * 1, .05, rand(-.5, .5))), 2, { speed: 5, colors: ['#ffd23a', orange], life: .3, gravity: 6, len: .04 });
+      this.smoke.emit({ pos: bot.position.clone().add(V(-dir * 1.2, .2, 0)), vel: V(-dir, .5, 0), color: '#555', size: .5, life: .6, alpha: .25 });
+    }, ease.inQuad);
+    sfx('crash'); sfx('crit');
+    onHit(0);
+    const hitAt = target.chest().add(V(-dir * .3, -.5, 0));
+    this.impact(hitAt, 2);
+    this.sparks.burst(hitAt, 90, { speed: 16, colors: ['#ffffff', '#ffd23a', orange], life: .6, gravity: 10, len: .06, up: 1 });
+    this.flash('#ffd23a', .3, 200);
+    this.comicText('KRAAANG!', target.headPos().add(V(0, 1.4, .4)), '#ffd23a', 3.4);
+    // o alvo voa girando e cai de volta
+    const base = target.root.position.clone();
+    await tween(800, (k, t) => {
+      target.root.position.y = base.y + Math.sin(t * Math.PI) * 3;
+      target.body.rotation.z = dir * t * Math.PI * 2;
+      bot.userData.drum.rotation.z -= .8 * (1 - t);
+    }, ease.linear);
+    target.root.position.copy(base);
+    target.body.rotation.z = 0;
+    this.dust(target.feet(), 30, 1);
+    this.cinema(null);
+    // ré e some
+    const back = bot.position.clone();
+    await tween(500, k => {
+      bot.position.lerpVectors(back, start, k);
+      bot.scale.setScalar(1.2 * (1 - k * .9));
+    }, ease.inQuad);
+    dispose(bot);
+  }
+
+  makeTurret() {
+    const g = new THREE.Group();
+    const dark = new THREE.MeshStandardMaterial({ color: '#2a2d33', metalness: .7, roughness: .3 });
+    const orange = new THREE.MeshStandardMaterial({ color: '#ff5a1f', metalness: .4, roughness: .35, emissive: '#5a1a00', emissiveIntensity: .4 });
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(.55, .7, .5, 12), dark);
+    base.position.y = .25;
+    g.add(base);
+    const head = new THREE.Group();
+    head.position.y = .85;
+    g.add(head);
+    head.add(new THREE.Mesh(new THREE.BoxGeometry(.7, .45, .6), orange));
+    for (const z of [-.42, .42]) {
+      const pod = new THREE.Mesh(new THREE.BoxGeometry(.8, .35, .3), dark);
+      pod.position.set(.1, 0, z);
+      head.add(pod);
+      for (const y of [-.08, .08]) {
+        const hole = new THREE.Mesh(new THREE.CylinderGeometry(.06, .06, .05, 8), new THREE.MeshBasicMaterial({ color: '#000' }));
+        hole.rotation.z = Math.PI / 2;
+        hole.position.set(.51, y, z);
+        head.add(hole);
+      }
+    }
+    const lens = glowSprite('#ff2b2b', .5, 2.4);
+    lens.position.set(.38, .1, 0);
+    head.add(lens);
+    g.userData.head = head;
+    g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    return g;
+  }
+
+  /* Torreta de Mísseis: brota do chão, mira e solta os mísseis em arco. */
+  async playMissileTurret(caster, target, onHit, hits) {
+    const dir = target.home.x > caster.home.x ? 1 : -1;
+    const turret = this.makeTurret();
+    const spot = caster.home.clone().add(V(dir * 1.2, 0, -1.3));
+    turret.position.copy(spot).setY(-1.6);
+    turret.rotation.y = dir > 0 ? 0 : Math.PI;
+    this.scene.add(turret);
+    sfx('rumble');
+    await tween(450, k => { turret.position.y = -1.6 + 1.6 * k; this.dust(spot, 1, .5); }, ease.outBack);
+    // mira
+    const head = turret.userData.head;
+    const aim = target.chest().sub(spot.clone().add(V(0, .85, 0)));
+    const yaw = Math.atan2(-aim.z, Math.abs(aim.x)) * dir;
+    sfx('charge');
+    await tween(350, k => { head.rotation.y = yaw * k; head.rotation.z = .25 * k; }, ease.outQuad);
+    const missileMat = new THREE.MeshStandardMaterial({ color: '#e8edf2', metalness: .6, roughness: .3 });
+    const tipMat = new THREE.MeshStandardMaterial({ color: '#ff2b2b', roughness: .4 });
+    const flights = [];
+    for (let i = 0; i < hits; i++) {
+      const m = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(.07, .07, .55, 10), missileMat);
+      body.rotation.z = Math.PI / 2;
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(.07, .18, 10), tipMat);
+      tip.rotation.z = -Math.PI / 2;
+      tip.position.x = .36;
+      m.add(body, tip, glowSprite('#ffb03a', .6, 2.2));
+      m.children.at(-1).position.x = -.32;
+      const from = head.getWorldPosition(V()).add(V(dir * .5, (i % 2 ? .08 : -.08), i % 2 ? .42 : -.42));
+      const to = target.chest().add(V(rand(-.4, .4), rand(-.5, .5), rand(-.3, .3)));
+      const ctrl = from.clone().lerp(to, .5).add(V(0, rand(2.5, 4), rand(-2, 2)));
+      const curve = new THREE.QuadraticBezierCurve3(from, ctrl, to);
+      m.position.copy(from);
+      this.scene.add(m);
+      sfx('whoosh');
+      head.position.x = -.12 * dir;
+      tween(120, k => { head.position.x = -.12 * dir * (1 - k); });
+      this.particles.burst(from, 20, { speed: 3, colors: ['#ffb03a', '#ffffff'], size: .1, life: .3, drag: 3 });
+      flights.push(tween(700, (k, t) => {
+        m.position.copy(curve.getPoint(k));
+        const ahead = curve.getPoint(Math.min(1, k + .03));
+        m.lookAt(ahead);
+        m.rotateY(-Math.PI / 2);
+        this.smoke.emit({ pos: m.position.clone(), vel: V(0, .3, 0), color: '#cfcfd6', size: .35, life: .7, alpha: .3 });
+        this.particles.emit({ pos: m.position.clone(), color: '#ffd27a', color2: '#ff5a1f', intensity: 2, size: .25, life: .15 });
+      }, ease.inQuad).then(() => {
+        sfx('explosion');
+        onHit(i);
+        this.explode(to, { scale: .8, smoke: .25 });
+        m.removeFromParent();
+      }));
+      await wait(200);
+    }
+    await Promise.all(flights);
+    missileMat.dispose(); tipMat.dispose();
+    await tween(400, k => { turret.position.y = -1.6 * k; }, ease.inQuad);
+    dispose(turret);
+  }
+
+  /* PHOENIX MECHA: as peças voam, montam o robô gigante e ele ataca duas vezes. */
+  async playPhoenixMecha(caster, target, onHit) {
+    if (caster.posing) await caster.castEnd();
+    const orange = '#ff5a1f';
+    const dir = target.home.x > caster.home.x ? 1 : -1;
+    const steel = new THREE.MeshStandardMaterial({ color: '#c9d1da', metalness: .9, roughness: .25 });
+    const dark = new THREE.MeshStandardMaterial({ color: '#23262d', metalness: .7, roughness: .35 });
+    const paint = new THREE.MeshStandardMaterial({ color: orange, metalness: .5, roughness: .3, emissive: '#5a1a00', emissiveIntensity: .5 });
+    const glow = new THREE.MeshBasicMaterial({ color: hdr('#ffb03a', 3) });
+    const mecha = new THREE.Group();
+    // atrás e ao lado do Alex, virado 3/4 para a câmera
+    const S = 1.8; // gigante: umas três vezes a altura do Alex
+    const at = caster.home.clone().add(V(-dir * .6, 0, -5));
+    mecha.position.copy(at);
+    mecha.scale.setScalar(S);
+    mecha.rotation.y = dir > 0 ? -.45 : Math.PI + .45;
+    this.scene.add(mecha);
+    const parts = [];
+    const part = (geo, mat, x, y, z, parent = mecha) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.castShadow = true;
+      m.userData.slot = V(x, y, z);
+      m.position.set(x + rand(-8, 8), y + rand(6, 12), z + rand(-6, 2));
+      m.rotation.set(rand(0, 6), rand(0, 6), 0);
+      parent.add(m);
+      parts.push(m);
+      return m;
+    };
+    const RB = (w, h, d) => new RoundedBoxGeometry(w, h, d, 2, .08);
+    for (const s of [-1, 1]) {
+      part(RB(.8, 2, .9), dark, 0, 1, s * .7);
+      part(RB(1, .4, 1.2), paint, .1, .2, s * .7);
+    }
+    part(RB(1.6, .6, 2.2), dark, 0, 2.3, 0);
+    part(RB(1.8, 1.9, 2.6), steel, 0, 3.5, 0);
+    const core = part(new THREE.SphereGeometry(.38, 20, 14), glow, .92, 3.6, 0);
+    for (const s of [-1, 1]) part(new THREE.SphereGeometry(.6, 16, 12), paint, 0, 4.3, s * 1.65);
+    const armL = part(RB(.6, 1.9, .6), dark, 0, 3.3, -1.7);
+    const armR = part(RB(.6, 1.9, .6), dark, 0, 3.3, 1.7);
+    const fist = part(RB(.8, .8, .8), paint, .3, 2.1, 1.7);
+    part(RB(.75, .5, .75), paint, .3, 2.1, -1.7);
+    part(RB(1, .9, 1), steel, 0, 4.9, 0);
+    const visor = part(RB(.12, .25, .8), glow, .52, 4.95, 0);
+    // asas de fênix (aparecem depois de montado)
+    const wingShape = new THREE.Shape();
+    wingShape.moveTo(0, 0); wingShape.quadraticCurveTo(1.5, 2.6, 4.2, 3.4); wingShape.lineTo(3.4, 2.4); wingShape.lineTo(4.4, 2); wingShape.lineTo(3.2, 1.3); wingShape.lineTo(3.9, .6);
+    wingShape.quadraticCurveTo(2, .2, 0, -.6);
+    const wingTex = canvasTexture(128, 128, (c, w, h) => {
+      const g = c.createLinearGradient(0, 0, w, 0);
+      g.addColorStop(0, '#ffd23a'); g.addColorStop(.5, '#ff5a1f'); g.addColorStop(1, '#ff1a1a');
+      c.fillStyle = g; c.fillRect(0, 0, w, h);
+    });
+    const wingMat = new THREE.MeshBasicMaterial({ map: wingTex, transparent: true, opacity: .85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const wings = [-1, 1].map(s => {
+      const w = new THREE.Mesh(new THREE.ShapeGeometry(wingShape, 12), wingMat);
+      w.position.set(-.9, 3.8, s * .4);
+      w.rotation.y = s > 0 ? -Math.PI / 2 : Math.PI / 2;
+      w.scale.set(0, 0, 0);
+      mecha.add(w);
+      return w;
+    });
+    this.darken(true, 500);
+    this.cinema(at.clone().add(V(dir * 6, 5, 21)), at.clone().add(V(dir * 2, 5, 0)));
+    sfx('rumble'); sfx('charge');
+    const starts = parts.map(p => ({ pos: p.position.clone(), rot: p.rotation.clone() }));
+    await tween(1500, (k, t) => {
+      parts.forEach((p, i) => {
+        const d = (i / parts.length) * .5;
+        const q = Math.min(1, Math.max(0, (t - d) / .5));
+        const e = ease.outBack(q);
+        p.position.lerpVectors(starts[i].pos, p.userData.slot, e);
+        p.rotation.set(starts[i].rot.x * (1 - q), starts[i].rot.y * (1 - q), 0);
+        if (q >= 1 && !p.userData.locked) {
+          p.userData.locked = true;
+          sfx('punch');
+          this.sparks.burst(p.getWorldPosition(V()), 14, { speed: 6, colors: ['#ffd23a', '#ffffff'], life: .3, gravity: 6, len: .03 });
+        }
+      });
+    }, ease.linear);
+    this.comicText('PHOENIX MECHA ONLINE', at.clone().add(V(0, 11, 1)), '#ff5a1f', 8);
+    sfx('siren');
+    await tween(600, (k, t) => {
+      wings.forEach(w => w.scale.setScalar(k));
+      for (let n = 0; n < 6; n++) this.particles.emit({ pos: mecha.localToWorld(V(-1, rand(3, 7), rand(-4, 4))), vel: V(0, rand(1, 3), 0), color: '#ffd27a', color2: '#ff1a1a', intensity: 2.4, size: rand(.25, .55), life: .7 });
+    }, ease.outBack);
+    // 1. soco-foguete
+    this.cinema(V((at.x + target.home.x) / 2, 3.2, 11), target.chest().add(V(0, 1, 0)));
+    const fistFrom = fist.getWorldPosition(V());
+    mecha.remove(fist);
+    this.scene.add(fist);
+    fist.position.copy(fistFrom);
+    fist.rotation.set(0, 0, 0);
+    fist.scale.setScalar(S);
+    sfx('incoming');
+    const to = target.chest();
+    await tween(520, () => {
+      fist.position.lerp(to, .16);
+      for (let n = 0; n < 3; n++) this.particles.emit({ pos: fist.position.clone(), vel: V(-dir * 4, rand(-.5, .5), rand(-.5, .5)), color: '#ffd27a', color2: orange, intensity: 2.4, size: rand(.2, .4), life: .3 });
+    }, ease.linear);
+    sfx('crash'); sfx('crit');
+    onHit(0);
+    this.explode(to, { scale: 1.3, colors: [orange, '#ffd23a', '#ffffff', '#ff1a1a'], smoke: .2 });
+    this.comicText('ROCKET PUNCH!', target.headPos().add(V(0, 1.5, .4)), '#ffd23a', 3.6);
+    fist.visible = false;
+    // 2. canhão do peito
+    this.cinema(at.clone().add(V(dir * 6, 6, 18)), at.clone().add(V(dir * 1.5, 6, 0)));
+    sfx('charge');
+    await tween(800, (k, t) => {
+      core.scale.setScalar(1 + k * 1.2 + Math.sin(t * 40) * .1);
+      const c = core.getWorldPosition(V());
+      for (let n = 0; n < 4; n++) {
+        const off = V(rand(-1, 1), rand(-1, 1), rand(-1, 1)).normalize().multiplyScalar(rand(1.2, 2.4));
+        this.particles.emit({ pos: c.clone().add(off), vel: off.clone().multiplyScalar(-3), color: '#ffffff', color2: orange, intensity: 2.6, size: rand(.08, .16), life: .3 });
+      }
+    }, ease.inQuad);
+    this.cinema(null);
+    const from = core.getWorldPosition(V());
+    const beamDir = to.clone().sub(from);
+    const len = beamDir.length();
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(.32, .32, 1, 20, 1, true), new THREE.MeshBasicMaterial({ color: hdr('#ff9a3a', 1.3), transparent: true, opacity: .85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    beam.quaternion.setFromUnitVectors(V(0, 1, 0), beamDir.clone().normalize());
+    this.scene.add(beam);
+    sfx('thunder'); sfx('sonic');
+    let fired = false;
+    await tween(900, (k, t) => {
+      const reach = Math.min(1, t * 5) * len;
+      beam.scale.set(1 + Math.sin(t * 60) * .15, reach, 1 + Math.sin(t * 60) * .15);
+      beam.position.copy(from).addScaledVector(beamDir.clone().normalize(), reach / 2);
+      if (!fired && t > .25) {
+        fired = true;
+        onHit(1);
+        this.shake(.6);
+        this.flash('#ffd27a', .2, 250);
+        this.shockwave(target.feet(), orange, 9, 800, 2.4);
+      }
+      if (fired) { this.sparks.burst(to, 5, { speed: 12, colors: ['#ffffff', orange], life: .4, gravity: 5, len: .05 }); this.shake(.3); }
+    }, ease.linear);
+    if (!fired) onHit(1);
+    this.explode(to, { scale: 1.4, colors: [orange, '#ffd23a', '#ffffff', '#ff1a1a'], smoke: .3 });
+    this.decals.add(target.feet(), { kind: 'scorch', size: 5, life: 8 });
+    await tween(250, k => { beam.scale.x = beam.scale.z = 1 - k; });
+    dispose(beam);
+    // desmonta: as peças caem e somem
+    await tween(700, k => {
+      mecha.scale.setScalar(S * (1 - k * .95));
+      mecha.position.y = at.y + k * 2;
+      wings.forEach(w => w.scale.setScalar(1 - k));
+    }, ease.inQuad);
+    this.particles.burst(at.clone().add(V(0, 5, 0)), 160, { speed: 9, colors: ['#ffd23a', orange, '#ffffff'], size: .18, life: .9, drag: 2 });
+    mecha.removeFromParent();
+    fist.removeFromParent();
+    [steel, dark, paint, glow, wingMat].forEach(m => m.dispose());
+    parts.forEach(p => p.geometry.dispose());
+    wings.forEach(w => w.geometry.dispose());
+    await this.darken(false, 500);
+  }
+
+  /* ---------------------------------------------------------------- EconoGui */
+
+  makeTrident() {
+    const g = new THREE.Group();
+    const gold = new THREE.MeshStandardMaterial({ color: '#ffd36a', metalness: 1, roughness: .2, emissive: '#7a5200', emissiveIntensity: .4 });
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(.045, .045, 2.4, 10), gold);
+    shaft.position.y = .6;
+    g.add(shaft);
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(.62, .07, .07), gold);
+    bar.position.y = 1.8;
+    g.add(bar);
+    for (const x of [-.28, 0, .28]) {
+      const prong = new THREE.Mesh(new THREE.ConeGeometry(.07, x ? .55 : .7, 8), gold);
+      prong.position.set(x, x ? 2.1 : 2.17, 0);
+      g.add(prong);
+    }
+    const glow = glowSprite('#2f8cff', 2.2, .9);
+    glow.position.y = 1.9;
+    g.add(glow);
+    return g;
+  }
+
+  /* A Maré Vai Subir: tridente dos Tritons e uma onda que atropela o alvo. */
+  async playTritonWave(caster, target, onHit) {
+    const blue = '#2f8cff';
+    const dir = target.home.x > caster.home.x ? 1 : -1;
+    const arm = caster.punchArm();
+    const hi = caster.arms.indexOf(arm);
+    caster.posing = true;
+    const trident = this.makeTrident();
+    trident.scale.setScalar(.01);
+    this.scene.add(trident);
+    sfx('water'); sfx('charge');
+    await tween(600, (k, t) => {
+      arm.pivot.rotation.x = -2.8 * k;
+      trident.position.copy(caster.hand(hi)).add(V(0, -.6, 0));
+      trident.scale.setScalar(Math.max(.01, k));
+      for (let n = 0; n < 3; n++) {
+        const a = t * 20 + n * 2.1, r = 1.2 * (1 - t) + .3;
+        this.particles.emit({ pos: caster.feet().add(V(Math.cos(a) * r, t * 2.6, Math.sin(a) * r)), vel: V(0, 2, 0), color: '#bdf2ff', color2: blue, intensity: 2.2, size: rand(.08, .15), life: .5 });
+      }
+    }, ease.outBack);
+    this.popText(caster.side, 'TRITONS!', 'crit');
+    // bate o tridente no chão: a onda nasce aos pés dele
+    await tween(180, k => {
+      arm.pivot.rotation.x = -2.8 + 1.6 * k;
+      trident.position.copy(caster.hand(hi)).add(V(0, -.6 - k * .6, 0));
+    }, ease.inCubic);
+    sfx('wave'); sfx('slam');
+    this.shockwave(caster.feet(), blue, 4);
+    // crista da onda: um arco de água que rola na direção do alvo
+    const wave = new THREE.Mesh(
+      new THREE.TorusGeometry(1.1, .42, 14, 40, Math.PI),
+      new THREE.MeshStandardMaterial({ color: '#1e7fd6', emissive: '#0a3f7a', emissiveIntensity: .6, transparent: true, opacity: .8, roughness: .1, metalness: .2 }),
+    );
+    wave.rotation.y = dir > 0 ? 0 : Math.PI;
+    const from = caster.feet().add(V(dir * 1, .2, .2));
+    const to = target.feet().add(V(dir * .6, .2, .2));
+    this.scene.add(wave);
+    let hit = false;
+    await tween(750, (k, t) => {
+      wave.position.lerpVectors(from, to, k);
+      wave.scale.set(.7 + t * .5, .5 + Math.sin(t * Math.PI) * 1.1, 2.6);
+      wave.material.opacity = .85 * (t < .85 ? 1 : (1 - t) / .15);
+      for (let n = 0; n < 6; n++) this.particles.emit({ pos: wave.position.clone().add(V(rand(-.4, .4), rand(.6, 2.4), rand(-1.4, 1.4))), vel: V(dir * rand(2, 5), rand(1, 3), 0), color: '#ffffff', color2: '#bdf2ff', intensity: 1.8, size: rand(.08, .18), life: .5, gravity: 4 });
+      if (!hit && t > .6) {
+        hit = true;
+        onHit(0);
+        this.impact(target.chest(), 1.4);
+        this.particles.burst(target.chest(), 120, { speed: 7, colors: ['#ffffff', '#bdf2ff', blue], size: .13, life: .8, drag: 2, gravity: 6 });
+        this.flash('#bdf2ff', .25, 200);
+      }
+    }, ease.inQuad);
+    if (!hit) onHit(0);
+    dispose(wave);
+    this.shockwave(target.feet(), blue, 5);
+    await tween(300, k => { trident.scale.setScalar(1 - k); arm.pivot.rotation.x = -1.2 * (1 - k); }, ease.inQuad);
+    dispose(trident);
+    caster.posing = false;
+  }
+
+  /* A Vitória Depende: pensa, joga a moeda… e o resultado decide o resto. */
+  async playItDepends(caster, target, onHit, outcome) {
+    const gold = '#ffd36a';
+    const arm = caster.arms[0];
+    caster.posing = true;
+    // pose de quem está pensando: mão no queixo
+    await tween(350, k => { arm.pivot.rotation.x = -2 * k; arm.pivot.rotation.z = arm.s * (.14 - .9 * k); }, ease.outQuad);
+    this.cinema(caster.home.clone().add(V((caster.side ? -1 : 1) * 2.2, 2.4, 4.6)), caster.headPos().add(V(0, .6, 0)));
+    const words = ['custo × benefício', 'ceteris paribus', 'oferta', 'demanda', 'Δ PIB', 'depende…'];
+    const labels = words.map((w, i) => {
+      const l = labelSprite(w, i % 2 ? '#ffd36a' : '#5ff0ff', .42);
+      const a = (i / words.length) * Math.PI * 2;
+      l.position.copy(caster.headPos()).add(V(Math.cos(a) * 1.7, .8 + Math.sin(a) * .7, .3));
+      l.material.opacity = 0;
+      this.scene.add(l);
+      return l;
+    });
+    const coin = new THREE.Mesh(new THREE.CylinderGeometry(.35, .35, .06, 32), new THREE.MeshStandardMaterial({ color: gold, metalness: 1, roughness: .25, emissive: '#7a5200', emissiveIntensity: .4 }));
+    coin.rotation.x = Math.PI / 2;
+    this.scene.add(coin);
+    sfx('charge');
+    await tween(1500, (k, t) => {
+      labels.forEach((l, i) => { l.material.opacity = Math.min(1, Math.max(0, t * 3 - i * .3)); l.position.y += Math.sin(t * 8 + i) * .003; });
+      coin.position.copy(caster.headPos()).add(V(0, 1 + Math.sin(t * Math.PI) * 1.8, .4));
+      coin.rotation.x += .45;
+      caster.head.rotation.z = Math.sin(t * 6) * .12;
+    }, ease.linear);
+    labels.forEach(dispose);
+    caster.head.rotation.z = 0;
+    this.cinema(null);
+    const label = { kill: 'COMPENSA!', big: 'COMPENSA!', heal: 'INVESTIR EM SAÚDE', self: 'PREJUÍZO', nothing: 'DEPENDE…' }[outcome] || 'DEPENDE…';
+    this.comicText(label, caster.headPos().add(V(0, 1.6, .4)), outcome === 'nothing' ? '#ffffff' : outcome === 'self' ? '#ff5d5d' : gold, 3.4);
+    if (outcome === 'kill' || outcome === 'big') {
+      // a moeda vira um meteoro de ouro
+      const end = target.chest();
+      const start = coin.position.clone();
+      sfx('incoming');
+      const scale = outcome === 'kill' ? 8 : 4.5;
+      await tween(650, (k, t) => {
+        coin.position.lerpVectors(start, end, k);
+        coin.position.y += Math.sin(t * Math.PI) * 3;
+        coin.scale.setScalar(1 + k * scale);
+        coin.rotation.x += .5;
+        this.particles.emit({ pos: coin.position.clone(), vel: V(0, 1, 0), color: gold, color2: '#ffffff', intensity: 2.4, size: rand(.2, .4), life: .4 });
+      }, ease.inQuad);
+      onHit(0);
+      this.explode(end, { scale: outcome === 'kill' ? 2.4 : 1.4, colors: [gold, '#fff3c4', '#ffffff', '#ffb627'], smoke: .3 });
+      this.billBurst(end, outcome === 'kill' ? 50 : 25);
+      if (outcome === 'kill') {
+        this.flash(gold, .6, 500);
+        this.comicText('HIT KILL', end.clone().add(V(0, 2, .5)), '#ff2b2b', 4.6);
+        this.decals.add(target.feet(), { kind: 'crack', size: 5, life: 8 });
+      }
+    } else if (outcome === 'self') {
+      // a moeda cai na cabeça dele
+      const start = coin.position.clone();
+      await tween(380, k => coin.position.lerpVectors(start, caster.headPos().add(V(0, .4, 0)), k), ease.inCubic);
+      sfx('punch');
+      onHit(0);
+      this.particles.emit({ pos: caster.headPos().add(V(0, .4, 0)), color: '#ffffff', color2: gold, intensity: 3, size: 1.2, life: .2, kind: PT.star, spin: 6 });
+      this.comicText('BONK', caster.headPos().add(V(0, 1, .4)), '#ff5d5d', 2.6);
+    } else if (outcome === 'heal') {
+      coin.visible = false;
+      await this.playHeal(caster, ['💰', '📈', '✅']);
+      onHit(0);
+    } else {
+      // não decidiu: dá de ombros
+      coin.visible = false;
+      this.popText(caster.side, '🤷', 'info');
+      await tween(600, (k, t) => caster.arms.forEach(a => { a.pivot.rotation.z = a.s * (.14 + Math.sin(t * Math.PI) * .9); }));
+      onHit(0);
+    }
+    dispose(coin);
+    await tween(250, k => { arm.pivot.rotation.x = -2 * (1 - k); arm.pivot.rotation.z = arm.s * .14; });
+    caster.posing = false;
+  }
+
+  /* Notas de dinheiro voando. */
+  billBurst(pos, n = 30, { speed = 6, gravity = 3 } = {}) {
+    const tex = this.billTex ??= canvasTexture(128, 64, (g, w, h) => {
+      g.fillStyle = '#5fbf6a'; g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#2d7a3a'; g.lineWidth = 6; g.strokeRect(4, 4, w - 8, h - 8);
+      g.fillStyle = '#1f5a28'; g.font = 'bold 40px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('R$', w / 2, h / 2 + 2);
+    });
+    const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false });
+    const geo = new THREE.PlaneGeometry(.42, .21);
+    const bills = [];
+    for (let i = 0; i < n; i++) {
+      const b = new THREE.Mesh(geo, mat);
+      b.position.copy(pos);
+      b.userData.v = V(rand(-1, 1), rand(.4, 1.5), rand(-1, 1)).normalize().multiplyScalar(rand(.4, 1) * speed);
+      b.userData.r = V(rand(-7, 7), rand(-7, 7), rand(-7, 7));
+      this.scene.add(b);
+      bills.push(b);
+    }
+    let last = 0;
+    return tween(1800, (k, t) => {
+      const dt = (t - last) * 1.8; last = t;
+      for (const b of bills) {
+        b.userData.v.multiplyScalar(Math.pow(.3, dt));
+        b.userData.v.y -= gravity * dt;
+        b.position.addScaledVector(b.userData.v, dt);
+        b.rotation.x += b.userData.r.x * dt; b.rotation.y += b.userData.r.y * dt;
+      }
+      mat.opacity = 1 - Math.max(0, (t - .65) / .35);
+    }, ease.linear).then(() => { bills.forEach(b => b.removeFromParent()); geo.dispose(); mat.dispose(); });
+  }
+
+  makePrinter() {
+    const g = new THREE.Group();
+    const body = new THREE.MeshStandardMaterial({ color: '#d9dde3', metalness: .4, roughness: .4 });
+    const dark = new THREE.MeshStandardMaterial({ color: '#2a2d33', roughness: .6 });
+    const add = (geo, m, x, y, z) => { const mesh = new THREE.Mesh(geo, m); mesh.position.set(x, y, z); mesh.castShadow = true; g.add(mesh); return mesh; };
+    add(new THREE.BoxGeometry(1.3, .8, .9), body, 0, .4, 0);
+    add(new THREE.BoxGeometry(1.1, .12, .7), dark, 0, .86, 0);
+    add(new THREE.BoxGeometry(.9, .06, .5), dark, 0, .5, .48).rotation.x = -.4;
+    const screen = canvasTexture(128, 64, (c, w, h) => {
+      c.fillStyle = '#0b1a0e'; c.fillRect(0, 0, w, h);
+      c.fillStyle = '#5fff7a'; c.font = 'bold 34px monospace'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText('$$$', w / 2, h / 2);
+    });
+    add(new THREE.PlaneGeometry(.4, .2), new THREE.MeshBasicMaterial({ map: screen }), .35, .62, .456);
+    const lamp = glowSprite('#5fff7a', .5, 2);
+    lamp.position.set(-.45, .65, .47);
+    g.add(lamp);
+    g.userData.lamp = lamp;
+    return g;
+  }
+
+  /* Liga a máquina ao lado de quem vai sofrer a inflação. */
+  async addPrinter(side) {
+    this.printers ??= [null, null];
+    if (this.printers[side]) { this.printerTick(side); return; }
+    const home = this.fighters[side]?.home || this.homes[side];
+    const printer = this.makePrinter();
+    const spot = home.clone().add(V(side === 0 ? -1.6 : 1.9, 0, -1.3));
+    printer.rotation.y = side === 0 ? .5 : -.5;
+    printer.position.copy(spot).add(V(0, 10, 0));
+    this.scene.add(printer);
+    this.printers[side] = printer;
+    await tween(450, k => { printer.position.y = spot.y + 10 * (1 - k); }, ease.inCubic);
+    sfx('slam');
+    this.dust(spot, 24, .8);
+    this.shockwave(spot, '#5fff7a', 2.5);
+    this.printerTick(side);
+  }
+
+  /* A máquina cospe dinheiro (a cada turno do alvo). */
+  printerTick(side) {
+    const printer = this.printers?.[side];
+    if (!printer) return;
+    sfx('engine');
+    const out = printer.position.clone().add(V(0, .9, .3));
+    this.billBurst(out, 18, { speed: 5, gravity: 2.5 });
+    tween(500, (k, t) => {
+      printer.scale.set(1 + Math.sin(t * 40) * .04, 1 - Math.sin(t * 40) * .04, 1);
+      printer.userData.lamp.scale.setScalar(.5 + Math.abs(Math.sin(t * 20)) * .4);
+    }, ease.linear).then(() => printer.scale.setScalar(1));
+  }
+
+  removePrinter(side) {
+    const printer = this.printers?.[side];
+    if (!printer) return;
+    this.printers[side] = null;
+    this.particles.burst(printer.position.clone().add(V(0, .5, 0)), 40, { speed: 4, colors: ['#d9dde3', '#5fff7a'], size: .1, life: .6, drag: 2 });
+    tween(350, k => printer.scale.setScalar(1 - k), ease.inQuad).then(() => dispose(printer));
+  }
+
+  /* É Só Imprimir Mais Dinheiro: estala os dedos e a máquina cai do céu. */
+  async playMoneyPrinter(caster, target, onHit) {
+    await caster.castStart('#5fff7a', { rise: .2, ms: 400 });
+    caster.castEnd();
+    this.popText(caster.side, '*estalo*', 'info');
+    await this.addPrinter(target.side);
+    // a primeira leva de notas vai direto na cara do alvo
+    const from = this.printers?.[target.side]?.position.clone().add(V(0, 1, 0)) || target.chest();
+    const bills = this.billBurst(from, 30, { speed: 7, gravity: 1 });
+    await wait(300);
+    sfx('hit');
+    onHit(0);
+    this.impact(target.chest(), .8);
+    this.comicText('INFLAÇÃO', target.headPos().add(V(0, 1.3, .4)), '#5fff7a', 3);
+    await bills;
+  }
+
+  /* ---------------------------------------------------------------- Leo-San */
+
+  /* Emoji grande como sprite (mão do tapão, pé do pisão, dedos do beliscão). */
+  emojiSprite(emoji, size = 2) {
+    const tex = canvasTexture(256, 256, (g, w) => {
+      g.font = '200px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(emoji, w / 2, w / 2 + 12);
+    });
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+    sp.scale.setScalar(size);
+    return sp;
+  }
+
+  /* Texto de quadrinho (PÁÁÁ!, AAAI!) que estoura e some. */
+  async comicText(text, pos, color = '#ffd23a', size = 2.2) {
+    const tex = canvasTexture(512, 160, (g, w, h) => {
+      g.font = '900 96px "Bricolage Grotesque", sans-serif';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      const fit = Math.min(1, (w - 30) / g.measureText(text).width);
+      g.translate(w / 2, h / 2); g.scale(fit, fit);
+      g.lineWidth = 16; g.lineJoin = 'round'; g.strokeStyle = '#1a0a1e'; g.strokeText(text, 0, 0);
+      g.fillStyle = color; g.fillText(text, 0, 0);
+    });
+    const word = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+    word.center.set(.5, .5);
+    word.position.copy(pos);
+    word.material.rotation = rand(-.25, .25);
+    this.scene.add(word);
+    await tween(700, (k, t) => {
+      const sc = size * (t < .2 ? ease.outBack(t / .2) : 1 + (t - .2) * .2);
+      word.scale.set(sc, sc * .3125, 1);
+      word.material.opacity = t < .7 ? 1 : 1 - (t - .7) / .3;
+      word.position.y += .004;
+    }, ease.linear);
+    dispose(word);
+  }
+
+  /* Pulo até o alvo e volta (o lutador não usa a investida padrão). */
+  async dashTo(f, to, ms = 200, hop = .4) {
+    const from = f.root.position.clone();
+    await tween(ms, (k, t) => {
+      f.root.position.lerpVectors(from, to, k);
+      f.root.position.y = from.y + Math.sin(t * Math.PI) * hop;
+    }, ease.outCubic);
+  }
+
+  async playEarSlap(caster, target, onHit) {
+    const pink = caster.char.colors.secondary;
+    const dir = target.home.x > caster.home.x ? 1 : -1;
+    const arm = caster.punchArm();
+    caster.posing = true;
+    // prepara: braço lá atrás e a mão gigante aparece
+    const hand = this.emojiSprite('✋', .1);
+    this.scene.add(hand);
+    sfx('charge');
+    await tween(300, k => {
+      arm.pivot.rotation.x = -.4 * k;
+      arm.pivot.rotation.z = arm.s * (.14 + 2.2 * k);
+      hand.position.copy(caster.hand(caster.arms.indexOf(arm))).add(V(0, .4, 0));
+      hand.scale.setScalar(.1 + k * 2.4);
+    }, ease.outQuad);
+    const ear = target.headPos().add(V(-dir * .45, 0, .2));
+    await this.dashTo(caster, target.home.clone().add(V(-dir * 1.5, 0, .1)), 180, .2);
+    // PÁÁÁ: a mão atravessa com rastro
+    const from = hand.position.clone();
+    sfx('whoosh');
+    const ghosts = [];
+    await tween(140, k => {
+      hand.position.lerpVectors(from, ear, k);
+      hand.material.rotation = -dir * k * .8;
+      arm.pivot.rotation.z = arm.s * (2.34 - 2.2 * k);
+      if (ghosts.length < 5) {
+        const g = hand.clone(); g.material = hand.material.clone(); g.material.opacity = .35;
+        this.scene.add(g); ghosts.push(g);
+      }
+    }, ease.inCubic);
+    sfx('punch'); sfx('crit');
+    onHit(0);
+    this.impact(ear, 1.8);
+    this.flash('#ffffff', .4, 160);
+    this.shockwave(target.feet(), pink, 4);
+    this.sparks.burst(ear, 50, { speed: 12, colors: ['#ffffff', pink, '#ffd23a'], life: .4, gravity: 4, len: .05 });
+    this.particles.emit({ pos: ear.clone(), color: '#ffffff', color2: pink, intensity: 4, size: 2.4, life: .2, kind: PT.star, spin: 6 });
+    this.comicText('PÁÁÁ!', ear.clone().add(V(-dir * .4, 1.1, .4)), '#ffd23a', 3.6);
+    ghosts.forEach(g => tween(250, k => { g.material.opacity = .35 * (1 - k); }).then(() => dispose(g)));
+    // a cabeça vira com o tapa e a orelha fica zumbindo
+    const rings = [];
+    for (let i = 0; i < 3; i++) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(.3, .025, 6, 32), new THREE.MeshBasicMaterial({ color: hdr(i % 2 ? '#ffd23a' : pink, 2.4), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+      ring.position.copy(ear);
+      ring.rotation.y = Math.PI / 2;
+      this.scene.add(ring);
+      rings.push(ring);
+    }
+    this.popText(target.side, 'ziiiiiim 🔔', 'info');
+    const back = target.body.rotation.z;
+    await tween(900, (k, t) => {
+      target.body.rotation.z = back + dir * -Math.sin(t * Math.PI) * .45;
+      rings.forEach((r, i) => {
+        const p = (t * 2.2 + i / 3) % 1;
+        r.scale.setScalar(1 + p * 3);
+        r.material.opacity = 1 - p;
+      });
+      hand.material.opacity = 1 - k;
+    }, ease.linear);
+    target.body.rotation.z = back;
+    rings.forEach(dispose); dispose(hand);
+    await this.dashTo(caster, caster.home.clone(), 260, .6);
+    arm.pivot.rotation.set(0, 0, arm.s * .14);
+    caster.posing = false;
+  }
+
+  async playFootStomp(caster, target, onHit) {
+    const pink = caster.char.colors.secondary;
+    const dir = target.home.x > caster.home.x ? 1 : -1;
+    const home = caster.home.clone();
+    caster.posing = true;
+    // agacha e pula até sumir nas nuvens
+    caster.squash(.7);
+    await wait(160);
+    caster.squash(1.2);
+    sfx('whoosh');
+    this.cinema(V(home.x * .5, 2, 12), V(home.x * .3, 6, 0));
+    await tween(500, (k, t) => {
+      caster.root.position.set(home.x, home.y + k * 14, home.z);
+      caster.root.rotation.y = caster.facing + t * Math.PI * 4;
+      this.particles.emit({ pos: caster.root.position.clone(), vel: V(0, -4, 0), color: '#ffffff', color2: pink, intensity: 2, size: rand(.1, .2), life: .4 });
+    }, ease.outQuad);
+    caster.squash(1);
+    caster.root.rotation.y = caster.facing;
+    // mira: um alvo vermelho piscando no pé do adversário
+    const foot = target.feet().add(V(-dir * .15, 0, .25));
+    const mark = new THREE.Mesh(new THREE.RingGeometry(.35, .5, 32), new THREE.MeshBasicMaterial({ color: hdr('#ff2b2b', 2.6), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    mark.rotation.x = -Math.PI / 2;
+    mark.position.copy(foot).setY(.06);
+    this.scene.add(mark);
+    this.cinema(target.home.clone().add(V(-dir * 2.5, .9, 4)), foot.clone().add(V(0, 1.2, 0)));
+    sfx('incoming');
+    await tween(450, (k, t) => { mark.material.opacity = .5 + Math.sin(t * 40) * .5; mark.scale.setScalar(1.6 - k * .6); });
+    // desce com um pé gigante de luz embaixo
+    const bigFoot = this.emojiSprite('🦶', 2.4);
+    this.scene.add(bigFoot);
+    const top = foot.clone().add(V(0, 12, 0));
+    await tween(300, k => {
+      caster.root.position.lerpVectors(top, foot.clone().add(V(-dir * .4, .9, 0)), k);
+      bigFoot.position.copy(caster.root.position).add(V(0, -.3, .3));
+    }, ease.inCubic);
+    sfx('slam'); sfx('bigExplosion');
+    onHit(0);
+    this.impact(foot, 2.2);
+    this.shockwave(foot, pink, 6);
+    this.shockwave(foot, '#ffd23a', 3.5, 400);
+    this.decals.add(foot, { kind: 'crack', size: 3.5, life: 7 });
+    this.dust(foot, 50, 1.4);
+    this.debris(foot.clone().setY(.3), 10, { speed: 7, size: .2 });
+    this.flash('#ffffff', .3, 160);
+    this.comicText('AAAAI!', target.headPos().add(V(0, 1.2, .4)), '#ff5fd2', 3.6);
+    dispose(mark);
+    // o adversário sai pulando num pé só, com estrelinhas
+    const leg = target.legs?.[0];
+    const base = target.root.position.y;
+    await tween(1000, (k, t) => {
+      bigFoot.material.opacity = 1 - Math.min(1, t * 3);
+      target.root.position.y = base + Math.abs(Math.sin(t * Math.PI * 4)) * .7 * (1 - t);
+      if (leg) leg.pivot.rotation.x = -1.1 * Math.sin(Math.min(1, t * 4) * Math.PI / 2) * (1 - t);
+      if (Math.random() < .5) this.particles.emit({ pos: target.headPos().add(V(Math.cos(t * 20) * .6, .5, Math.sin(t * 20) * .6)), color: '#ffd23a', color2: '#ffffff', intensity: 2.4, size: .25, life: .3, kind: PT.star, spin: 6 });
+    }, ease.linear);
+    target.root.position.y = base;
+    if (leg) leg.pivot.rotation.x = 0;
+    dispose(bigFoot);
+    this.cinema(null);
+    // mortal de volta pra casa
+    const from = caster.root.position.clone();
+    sfx('whoosh');
+    await tween(550, (k, t) => {
+      caster.root.position.lerpVectors(from, home, k);
+      caster.root.position.y = Math.sin(t * Math.PI) * 2.4;
+      caster.body.rotation.x = -t * Math.PI * 2;
+    }, ease.inOut);
+    caster.body.rotation.x = 0;
+    caster.root.position.copy(home);
+    caster.posing = false;
+  }
+
+  async playPinch(caster, target, onHit, hits) {
+    const pink = caster.char.colors.secondary;
+    await caster.castStart(pink, { rise: .15, ms: 400 });
+    caster.castEnd();
+    const spots = [V(.45, .1, .35), V(-.3, 1.05, .45), V(.1, -.45, .45)];
+    for (let i = 0; i < hits; i++) {
+      const at = target.chest().add(spots[i % spots.length]);
+      const fingers = this.emojiSprite('🤏', .1);
+      fingers.position.copy(at).add(V(rand(-1, 1), 1.6, 1));
+      this.scene.add(fingers);
+      const from = fingers.position.clone();
+      sfx('whoosh');
+      await tween(220, k => { fingers.position.lerpVectors(from, at.clone().add(V(0, .2, .3)), k); fingers.scale.setScalar(.1 + k * 1.9); }, ease.outBack);
+      // aperta e torce
+      sfx('punch');
+      onHit(i);
+      this.impact(at, 1);
+      const welt = glowSprite('#ff2b2b', 1.2, 2.2);
+      welt.position.copy(at).add(V(0, 0, .15));
+      this.scene.add(welt);
+      this.sparks.burst(at, 26, { speed: 8, colors: ['#ff5d5d', pink, '#ffffff'], life: .35, gravity: 4, len: .04 });
+      this.particles.burst(at, 30, { speed: 4, colors: ['#ff2b2b', pink], size: .12, life: .5, drag: 3 });
+      this.popText(target.side, ['AI!', 'AIII!', 'PARA!'][i % 3], 'warn');
+      target.squash(.88);
+      await tween(320, (k, t) => {
+        fingers.material.rotation = Math.sin(t * Math.PI * 3) * .7;
+        fingers.scale.setScalar(2 * (1 - Math.sin(t * Math.PI * 3) * .15));
+        welt.scale.setScalar(1.2 + Math.sin(t * Math.PI) * .6);
+      }, ease.linear);
+      target.squash(1);
+      tween(300, k => { fingers.material.opacity = 1 - k; welt.material.opacity = 1 - k; }).then(() => { dispose(fingers); dispose(welt); });
+      await wait(90);
+    }
+    // fica tudo vermelho e ardendo
+    this.particles.burst(target.chest(), 80, { speed: 3, colors: ['#ff6a3d', '#ff2b2b', '#ffd23a'], size: .14, life: .9, drag: 1.5, kind: PT.ember });
+    this.comicText('ARDEU!', target.headPos().add(V(0, 1.2, .4)), '#ff6a3d', 3.2);
+  }
+
+  /* Garça de luz: corpo, pescoço, bico e asas grandes que batem. */
+  makeCrane() {
+    const g = new THREE.Group();
+    const light = c => new THREE.MeshBasicMaterial({ color: hdr(c, 1.05), transparent: true, opacity: .6, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const white = light('#fff6fb'), pink = light('#ff5fd2'), gold = light('#ffd23a');
+    const body = new THREE.Mesh(new THREE.SphereGeometry(.7, 20, 14), white);
+    body.scale.set(1.5, .8, .8);
+    g.add(body);
+    const neck = new THREE.CatmullRomCurve3([V(.9, .2, 0), V(1.4, 1.1, 0), V(1.3, 2, 0), V(1.7, 2.4, 0)]);
+    g.add(new THREE.Mesh(new THREE.TubeGeometry(neck, 20, .12, 8), white));
+    const head = new THREE.Mesh(new THREE.SphereGeometry(.22, 14, 10), white);
+    head.position.set(1.75, 2.45, 0);
+    const crown = new THREE.Mesh(new THREE.SphereGeometry(.1, 10, 8), light('#ff2b2b'));
+    crown.position.set(1.75, 2.62, 0);
+    const beak = new THREE.Mesh(new THREE.ConeGeometry(.08, .8, 8), gold);
+    beak.rotation.z = -Math.PI / 2 - .2;
+    beak.position.set(2.2, 2.38, 0);
+    g.add(head, crown, beak);
+    const wingShape = new THREE.Shape();
+    wingShape.moveTo(0, 0);
+    wingShape.quadraticCurveTo(1.2, .3, 2.6, 1.6);
+    wingShape.lineTo(2.2, .9); wingShape.lineTo(2.9, .7); wingShape.lineTo(2.2, .3); wingShape.lineTo(2.6, -.1);
+    wingShape.quadraticCurveTo(1.2, -.5, 0, -.3);
+    const wingGeo = new THREE.ShapeGeometry(wingShape, 10);
+    g.userData.wings = [-1, 1].map(s => {
+      const pivot = new THREE.Group();
+      pivot.position.set(.1, .3, s * .3);
+      const w = new THREE.Mesh(wingGeo, s > 0 ? white : pink);
+      w.rotation.x = Math.PI / 2;
+      w.scale.z = s;
+      pivot.add(w);
+      pivot.userData.s = s;
+      g.add(pivot);
+      return pivot;
+    });
+    for (const s of [-1, 1]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(.03, .03, 1.4, 6), gold);
+      leg.position.set(-.6, -.9, s * .2);
+      leg.rotation.z = .6;
+      g.add(leg);
+    }
+    g.add(glowSprite('#ff5fd2', 3.5, .35));
+    g.userData.flap = t => g.userData.wings.forEach(w => { w.rotation.x = w.userData.s * (-.3 + Math.sin(t * 6) * .5); w.rotation.y = -.2; });
+    return g;
+  }
+
+  /* Penas que voam e caem balançando. */
+  featherBurst(pos, n = 40, speed = 7) {
+    const tex = this.featherTex ??= canvasTexture(64, 128, (g, w, h) => {
+      g.fillStyle = '#ffffff';
+      g.beginPath(); g.moveTo(w / 2, 4); g.quadraticCurveTo(w - 4, h * .4, w / 2, h - 6); g.quadraticCurveTo(4, h * .4, w / 2, 4); g.fill();
+      g.strokeStyle = '#ffc8ef'; g.lineWidth = 3; g.beginPath(); g.moveTo(w / 2, 8); g.lineTo(w / 2, h - 2); g.stroke();
+    });
+    const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false });
+    const geo = new THREE.PlaneGeometry(.18, .36);
+    const feathers = [];
+    for (let i = 0; i < n; i++) {
+      const f = new THREE.Mesh(geo, mat);
+      f.position.copy(pos);
+      f.userData.v = V(rand(-1, 1), rand(.3, 1.4), rand(-1, 1)).normalize().multiplyScalar(rand(.4, 1) * speed);
+      f.userData.spin = V(rand(-6, 6), rand(-6, 6), rand(-6, 6));
+      this.scene.add(f);
+      feathers.push(f);
+    }
+    let last = 0;
+    return tween(2200, (k, t) => {
+      const dt = (t - last) * 2.2; last = t;
+      for (const f of feathers) {
+        const v = f.userData.v;
+        v.multiplyScalar(Math.pow(.15, dt));
+        v.y -= 1.2 * dt;
+        f.position.addScaledVector(v, dt);
+        f.position.x += Math.sin(t * 12 + f.id) * .01;
+        f.rotation.x += f.userData.spin.x * dt; f.rotation.y += f.userData.spin.y * dt;
+      }
+      mat.opacity = 1 - Math.max(0, (t - .6) / .4);
+    }, ease.linear).then(() => { feathers.forEach(f => f.removeFromParent()); geo.dispose(); mat.dispose(); });
+  }
+
+  async playCraneKick(caster, target, onHit) {
+    if (caster.posing) await caster.castEnd(); // desce da carga do golpe supremo
+    const pink = caster.char.colors.secondary;
+    const dir = target.home.x > caster.home.x ? 1 : -1;
+    const home = caster.home.clone();
+    caster.posing = true;
+    this.darken(true, 600);
+    this.tint('#ff7a3d', .22, 800);
+    // 1. um pilar de pedra sobe com ele em cima
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(.45, .6, 3, 10), new THREE.MeshStandardMaterial({ color: '#6e5a48', roughness: .95, flatShading: true }));
+    pillar.position.copy(home).setY(-1.5);
+    pillar.castShadow = true;
+    this.scene.add(pillar);
+    this.cinema(home.clone().add(V(dir * 3.4, 2.6, 6)), home.clone().add(V(0, 3.4, 0)));
+    sfx('rumble');
+    await tween(700, k => {
+      pillar.position.y = -1.5 + k * 3;
+      caster.root.position.y = home.y + k * 3;
+      this.dust(home, 2, .6);
+    }, ease.outCubic);
+    // 2. a pose da garça: braços abertos, uma perna erguida
+    const legUp = caster.legs?.[1];
+    await tween(500, k => {
+      caster.arms.forEach(a => { a.pivot.rotation.x = 0; a.pivot.rotation.z = a.s * (.14 + 2.1 * k); });
+      if (legUp) legUp.pivot.rotation.x = -1.3 * k;
+    }, ease.outBack);
+    this.popText(caster.side, 'Kiai!', 'crit');
+    // 3. a garça de luz surge atrás dele
+    const crane = this.makeCrane();
+    crane.position.copy(home).add(V(-dir * 1.3, 6.3, -2.4));
+    crane.rotation.y = dir > 0 ? 0 : Math.PI;
+    crane.scale.setScalar(.01);
+    this.scene.add(crane);
+    sfx('charge'); sfx('heal');
+    this.cinema(home.clone().add(V(dir * 4.5, 4.2, 9)), home.clone().add(V(0, 5, -1)));
+    await tween(1300, (k, t) => {
+      crane.scale.setScalar(Math.max(.01, k) * 1.6);
+      crane.userData.flap(t * 2);
+      caster.root.position.y = home.y + 3 + Math.sin(t * 6) * .05;
+      if (Math.random() < .7) this.particles.emit({ pos: caster.chest().add(V(rand(-1.5, 1.5), rand(-.5, 1.5), rand(-.5, .5))), vel: V(0, 1.5, 0), color: '#ffffff', color2: pink, intensity: 2.4, size: rand(.08, .16), life: .7, kind: PT.star, spin: 3 });
+    }, ease.outBack);
+    this.featherBurst(crane.position.clone(), 24, 3);
+    // 4. tempo desacelera e os dois mergulham no chute
+    const ts = getTimeScale();
+    setTimeScale(ts * .4);
+    this.cinema(V((home.x + target.home.x) / 2, 3.2, 9.5), target.chest().add(V(0, .8, 0)));
+    sfx('whoosh'); sfx('incoming');
+    const start = caster.root.position.clone();
+    const end = target.home.clone().add(V(-dir * 1.1, .7, .1));
+    const craneFrom = crane.position.clone();
+    await tween(650, (k, t) => {
+      caster.root.position.lerpVectors(start, end, k);
+      caster.root.position.y += Math.sin(t * Math.PI) * 2.2;
+      if (legUp) legUp.pivot.rotation.x = -1.3 + t * -.4;
+      crane.position.lerpVectors(craneFrom, target.chest().add(V(-dir * 1.6, .6, 0)), k);
+      crane.userData.flap(t * 4);
+      for (let n = 0; n < 3; n++) this.particles.emit({ pos: caster.chest().add(V(rand(-.4, .4), rand(-.6, .6), rand(-.4, .4))), vel: V(-dir * 4, 0, 0), color: '#ffffff', color2: pink, intensity: 2.4, size: rand(.1, .2), life: .35 });
+    }, ease.inCubic);
+    setTimeScale(ts);
+    sfx('bigExplosion'); sfx('crit');
+    onHit(0);
+    const hitAt = target.chest();
+    this.impact(hitAt, 2.6);
+    this.flash('#fff0fb', .5, 300);
+    this.lightFlash(hitAt, pink, 160, 600);
+    this.shockwave(target.feet(), pink, 9, 800, 2.4);
+    this.shockwave(target.feet(), '#ffd23a', 5, 500);
+    this.explode(hitAt, { scale: 1.6, colors: ['#ff5fd2', '#ffffff', '#ffd23a', '#9b6bff'], smoke: 0 });
+    this.featherBurst(hitAt, 70, 9);
+    this.decals.add(target.feet(), { kind: 'crack', size: 5, life: 8 });
+    this.comicText('HAAA-YAH!', hitAt.clone().add(V(0, 1.8, .5)), '#ff5fd2', 4.4);
+    // 5. a garça se desfaz em penas e ele volta com um mortal
+    await tween(500, k => { crane.scale.setScalar(1.6 * (1 - k)); crane.position.y += .03; }, ease.inQuad);
+    dispose(crane);
+    this.cinema(null);
+    const back = caster.root.position.clone();
+    await tween(650, (k, t) => {
+      caster.root.position.lerpVectors(back, home, k);
+      caster.root.position.y = back.y * (1 - k) + Math.sin(t * Math.PI) * 2.5;
+      caster.body.rotation.x = -t * Math.PI * 2;
+      caster.arms.forEach(a => { a.pivot.rotation.z = a.s * (2.24 - 2.1 * k); });
+      if (legUp) legUp.pivot.rotation.x = -1.7 * (1 - k);
+      pillar.position.y = 1.5 - k * 3;
+    }, ease.inOut);
+    caster.body.rotation.x = 0;
+    caster.root.position.copy(home);
+    dispose(pillar);
+    this.tint(null, 0, 600);
+    await this.darken(false, 500);
+    caster.posing = false;
+  }
+
+
+  /* ---------------------------------------------------------------- Entity of Void */
+
+  /* Filtro na tela inteira (sem cor, cores invertidas…) que volta sozinho. */
+  async screenFilter(filter, ms = 600, fade = 300) {
+    const el = this.renderer.domElement;
+    if (reduceMotion) return;
+    el.style.transition = 'filter 80ms';
+    el.style.filter = filter;
+    await wait(ms);
+    el.style.transition = `filter ${fade}ms`;
+    el.style.filter = '';
+  }
+
+  /* Cubinhos do vazio que voam e somem (o "sangue" dos golpes do Vazio). */
+  voxelBurst(pos, n = 30, { colors = ['#33006f', '#5a1aff', '#1e003c', '#ff1a3c'], speed = 6, size = .14, gravity = 6, life = 1100 } = {}) {
+    const geo = new THREE.BoxGeometry(size, size, size);
+    const mats = colors.map(c => new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1.2, roughness: .4, transparent: true }));
+    const cubes = [];
+    for (let i = 0; i < n; i++) {
+      const c = new THREE.Mesh(geo, mats[i % mats.length]);
+      c.position.copy(pos);
+      c.userData.v = V(rand(-1, 1), rand(-.2, 1.2), rand(-1, 1)).normalize().multiplyScalar(rand(.4, 1) * speed);
+      c.userData.r = V(rand(-8, 8), rand(-8, 8), rand(-8, 8));
+      this.scene.add(c);
+      cubes.push(c);
+    }
+    let last = 0;
+    return tween(life, (k, t) => {
+      const dt = (t - last) * life / 1000; last = t;
+      for (const c of cubes) {
+        c.userData.v.y -= gravity * dt;
+        c.position.addScaledVector(c.userData.v, dt);
+        if (c.position.y < .07) { c.position.y = .07; c.userData.v.multiplyScalar(.4); c.userData.v.y = Math.abs(c.userData.v.y); }
+        c.rotation.x += c.userData.r.x * dt; c.rotation.y += c.userData.r.y * dt;
+      }
+      mats.forEach(m => { m.opacity = 1 - Math.max(0, (t - .6) / .4); });
+    }, ease.linear).then(() => { cubes.forEach(c => c.removeFromParent()); geo.dispose(); mats.forEach(m => m.dispose()); });
+  }
+
+  async playVoidTendril(caster, target, onHit) {
+    const purple = '#7a2bff';
+    caster.posing = true;
+    const arm = caster.punchArm();
+    await tween(250, k => { arm.pivot.rotation.z = arm.s * -.6 * k; arm.pivot.rotation.x = -1 * k; }, ease.outQuad);
+    const from = caster.hand(caster.arms.indexOf(arm));
+    const to = target.chest();
+    const ctrl = from.clone().lerp(to, .5).add(V(0, 2.2, 1.2));
+    const curve = new THREE.QuadraticBezierCurve3(from, ctrl, to.clone().add(to.clone().sub(from).normalize().multiplyScalar(1.2)));
+    const geo = new THREE.BoxGeometry(.2, .2, .2);
+    const mats = ['#33006f', '#5a1aff', '#1e003c'].map(c => new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1.4 }));
+    const N = 26;
+    const cubes = Array.from({ length: N }, (_, i) => {
+      const c = new THREE.Mesh(geo, mats[i % 3]);
+      c.visible = false;
+      this.scene.add(c);
+      return c;
+    });
+    sfx('whoosh'); sfx('charge');
+    let hit = false;
+    await tween(520, (k, t) => {
+      const shown = Math.floor(t * N);
+      cubes.forEach((c, i) => {
+        c.visible = i <= shown;
+        const p = curve.getPoint(i / (N - 1));
+        c.position.copy(p).add(V(Math.sin(t * 20 + i) * .06, Math.cos(t * 17 + i) * .06, 0));
+        c.rotation.set(i + t * 6, i * .5, 0);
+        c.scale.setScalar(1 - i / N * .5);
+      });
+      if (!hit && t > .82) {
+        hit = true;
+        onHit(0);
+        sfx('slam');
+        this.impact(to, 1.8);
+        this.voxelBurst(to, 40, { speed: 7 });
+        this.shockwave(target.feet(), purple, 5);
+        this.lightFlash(to, purple, 90, 400);
+      }
+    }, ease.outCubic);
+    if (!hit) onHit(0);
+    await wait(250);
+    await tween(300, (k, t) => cubes.forEach((c, i) => { c.visible = i < (1 - t) * N; }), ease.inQuad);
+    cubes.forEach(c => c.removeFromParent()); geo.dispose(); mats.forEach(m => m.dispose());
+    await tween(250, k => { arm.pivot.rotation.z = arm.s * -.6 * (1 - k); arm.pivot.rotation.x = -(1 - k); });
+    caster.posing = false;
+  }
+
+  async playCrimsonGaze(caster, target, onHit) {
+    const red = '#ff1a3c';
+    const eyes = caster.eyes?.length ? caster.eyes : [caster.head];
+    this.cinema(caster.headPos().add(V(-2.5, .3, 5)), caster.headPos());
+    sfx('charge'); sfx('siren');
+    await tween(700, (k, t) => eyes.forEach(e => { if (e.isSprite) e.scale.setScalar(.9 + k * 2 + Math.sin(t * 40) * .2); }), ease.inQuad);
+    this.cinema(null);
+    const to = target.chest();
+    const beams = eyes.slice(0, 2).map(e => {
+      const from = e.getWorldPosition(V());
+      const dir = to.clone().sub(from);
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(.06, .06, 1, 10, 1, true), new THREE.MeshBasicMaterial({ color: hdr(red, 2.4), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+      beam.quaternion.setFromUnitVectors(V(0, 1, 0), dir.clone().normalize());
+      beam.userData = { from, len: dir.length() };
+      this.scene.add(beam);
+      return beam;
+    });
+    sfx('thunder');
+    let hit = false;
+    this.tint('#3a0008', .25, 150);
+    await tween(700, (k, t) => {
+      for (const b of beams) {
+        const reach = Math.min(1, t * 5) * b.userData.len;
+        b.scale.set(1 + Math.sin(t * 60) * .3, reach, 1 + Math.sin(t * 60) * .3);
+        b.position.copy(b.userData.from).lerp(to, reach / b.userData.len / 2);
+      }
+      if (!hit && t > .2) { hit = true; onHit(0); this.impact(to, 1.6); }
+      if (hit) {
+        this.sparks.burst(to, 4, { speed: 10, colors: ['#ffffff', red], life: .35, gravity: 4, len: .04 });
+        this.shake(.25);
+      }
+    }, ease.linear);
+    this.decals.add(target.feet(), { kind: 'scorch', size: 2.4, life: 6 });
+    this.tint(null, 0, 400);
+    await tween(200, k => beams.forEach(b => { b.scale.x = b.scale.z = 1 - k; }));
+    beams.forEach(dispose);
+    eyes.forEach(e => { if (e.isSprite) e.scale.setScalar(.9); });
+  }
+
+  async playFragment(caster, target, onHit) {
+    sfx('charge');
+    await caster.castStart('#7a2bff', { rise: .2, ms: 400 });
+    caster.castEnd();
+    const at = target.chest();
+    // o alvo se desmonta em cubos com as cores dele
+    const cols = [target.char.colors.primary, target.char.colors.secondary, target.char.colors.accent, '#5a1aff'];
+    this.screenFilter('contrast(1.4) saturate(1.6) hue-rotate(-30deg)', 500);
+    sfx('shatter');
+    onHit(0);
+    this.impact(at, 1.6);
+    this.popText(target.side, 'FRAGMENTADO', 'warn');
+    target.setDissolve(.75, 1);
+    const burst = this.voxelBurst(at, 70, { colors: cols, speed: 5, gravity: 1.5, life: 1300, size: .16 });
+    for (let i = 0; i < 6; i++) {
+      target.body.position.x = rand(-.15, .15);
+      await wait(70);
+    }
+    target.body.position.x = 0;
+    await wait(300);
+    sfx('summon');
+    await tween(450, k => target.setDissolve(.75 * (1 - k), 1), ease.inOut);
+    target.setDissolve(0);
+    await burst;
+  }
+
+  /* Boca de cubos: duas mandíbulas que fecham no alvo. */
+  async playVoidMaw(caster, target, onHit) {
+    const at = target.chest().add(V(0, .1, .2));
+    const geo = new THREE.BoxGeometry(.3, .3, .3);
+    const dark = new THREE.MeshStandardMaterial({ color: '#1e003c', emissive: '#33006f', emissiveIntensity: 1.2 });
+    const tooth = new THREE.MeshBasicMaterial({ color: hdr('#ff1a3c', 2) });
+    const jaw = up => {
+      const g = new THREE.Group();
+      for (let i = -4; i <= 4; i++) {
+        const c = new THREE.Mesh(geo, dark);
+        c.position.set(i * .3, up * Math.abs(i) * .06, 0);
+        g.add(c);
+        if (i % 2 === 0) { const t = new THREE.Mesh(new THREE.ConeGeometry(.08, .3, 4), tooth); t.position.set(i * .3, -up * .25, 0); t.rotation.z = up > 0 ? Math.PI : 0; g.add(t); }
+      }
+      this.scene.add(g);
+      return g;
+    };
+    const top = jaw(1), bottom = jaw(-1);
+    sfx('rumble');
+    await tween(450, (k, t) => {
+      top.position.copy(at).add(V(0, 2.2 * k, 0));
+      bottom.position.copy(at).add(V(0, -1.4 * k, 0));
+      top.scale.setScalar(k); bottom.scale.setScalar(k);
+    }, ease.outBack);
+    await wait(200);
+    await tween(130, k => {
+      top.position.y = at.y + 2.2 * (1 - k) + .15;
+      bottom.position.y = at.y - 1.4 * (1 - k) - .15;
+    }, ease.inCubic);
+    sfx('crit'); sfx('slam');
+    onHit(0);
+    this.impact(at, 2);
+    this.voxelBurst(at, 40, { colors: ['#ff1a3c', '#1e003c', '#5a1aff'] });
+    this.comicText('NHAC', at.clone().add(V(0, 1.6, .5)), '#ff1a3c', 3);
+    // a vida sugada flui até o Vazio
+    const to = caster.chest();
+    await tween(700, () => {
+      for (let n = 0; n < 4; n++) {
+        const p = at.clone().add(V(rand(-.4, .4), rand(-.4, .4), rand(-.4, .4)));
+        this.particles.emit({ pos: p, vel: to.clone().sub(p).multiplyScalar(1.4), color: '#ff1a3c', color2: '#7a2bff', intensity: 2.4, size: rand(.08, .16), life: .6 });
+      }
+    }, ease.linear);
+    await tween(250, k => { top.scale.setScalar(1 - k); bottom.scale.setScalar(1 - k); });
+    [top, bottom].forEach(g => g.removeFromParent());
+    geo.dispose(); dark.dispose(); tooth.dispose();
+  }
+
+  /* Mão de pixels gigante que desce e apaga o alvo. */
+  async playErase(caster, target, onHit) {
+    if (caster.posing) await caster.castEnd();
+    const hand = new THREE.Group();
+    const geo = new THREE.BoxGeometry(.32, .32, .32);
+    const mat = new THREE.MeshStandardMaterial({ color: '#1e003c', emissive: '#5a1aff', emissiveIntensity: 1.3 });
+    const px = (x, y) => { const c = new THREE.Mesh(geo, mat); c.position.set(x * .34, y * .34, 0); hand.add(c); };
+    for (let x = -2; x <= 2; x++) for (let y = 0; y < 4; y++) px(x, y);
+    for (const [x, len] of [[-2, 3], [-1, 4], [0, 4], [1, 4]]) for (let y = 4; y < 4 + len; y++) px(x, y);
+    for (let y = 1; y < 3; y++) px(3, y + 1);
+    hand.rotation.x = Math.PI; // palma para baixo
+    hand.add(glowSprite('#7a2bff', 5, .6));
+    const above = target.feet().add(V(0, 3.6, .2));
+    hand.position.copy(above).add(V(0, 14, 0));
+    this.scene.add(hand);
+    this.darken(true, 400);
+    this.cinema(target.home.clone().add(V(0, 2.6, 8)), target.chest().add(V(0, 1.6, 0)));
+    sfx('incoming'); sfx('siren');
+    const from = hand.position.clone();
+    await tween(900, k => hand.position.lerpVectors(from, above, k), ease.outCubic);
+    await wait(250);
+    // apaga: a tela perde a cor e o alvo vira pixels brancos
+    sfx('shatter'); sfx('bigExplosion');
+    this.screenFilter('grayscale(1) contrast(1.6) brightness(1.2)', 900, 600);
+    await tween(160, k => { hand.position.y = above.y - k * 1.6; }, ease.inCubic);
+    onHit(0);
+    this.impact(target.chest(), 2.4);
+    this.flash('#ffffff', .6, 400);
+    this.voxelBurst(target.chest(), 80, { colors: ['#ffffff', '#d9d9e0', '#7a2bff'], speed: 4, gravity: -2, life: 1500 });
+    this.comicText('APAGADO', target.headPos().add(V(0, 1.4, .5)), '#ffffff', 3.6);
+    target.setDissolve(.6, 1);
+    await wait(700);
+    await tween(400, k => { hand.position.y = above.y - 1.6 + k * 12; }, ease.inQuad);
+    hand.removeFromParent(); geo.dispose(); mat.dispose();
+    if (!target.dead) await tween(400, k => target.setDissolve(.6 * (1 - k), 1));
+    target.setDissolve(0);
+    this.cinema(null);
+    await this.darken(false, 400);
+  }
+
+  /* O Vazio desperta (abaixo de 50% de vida). */
+  async playAwaken(f) {
+    if (!f) return;
+    this.darken(true, 300);
+    this.cinema(f.home.clone().add(V(-3, 2.6, 7)), f.chest().add(V(0, 1, 0)));
+    sfx('rumble'); sfx('siren');
+    for (let i = 0; i < 3; i++) {
+      this.screenFilter('invert(1) hue-rotate(180deg)', 90, 60);
+      this.shake(.8);
+      await wait(260);
+    }
+    sfx('bigExplosion');
+    this.voxelBurst(f.chest(), 90, { speed: 9 });
+    this.shockwave(f.feet(), '#7a2bff', 12, 900, 2.6);
+    this.shockwave(f.feet(), '#ff1a3c', 7, 600);
+    this.flash('#7a2bff', .5, 500);
+    f.eyes?.forEach(e => e.scale.setScalar(1.6));
+    await f.setSize(1.25, 900);
+    this.popText(1, 'DESPERTO', 'crit');
+    this.cinema(null);
+    await this.darken(false, 500);
+  }
+
+  /* ---------------------------------------------------------------- chefões (O Honrado) */
+
+  /* Corte e investida: o cavaleiro avança e acerta com a espada (ou o escudo). */
+  async playKnightStrike(caster, target, onHit, charge) {
+    const gold = '#ffd36a';
+    if (charge) {
+      sfx('rumble');
+      this.cinema(V(0, 2.6, 9), target.chest());
+    }
+    await caster.lunge(target, i => {
+      sfx(charge ? 'slam' : 'punch');
+      const p = target.chest().add(V(target.side === 0 ? .3 : -.3, 0, .3));
+      const arc = new THREE.Mesh(new THREE.RingGeometry(1.1, 1.35, 40, 1, 0, Math.PI), new THREE.MeshBasicMaterial({ color: hdr('#fff3c4', 2.2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+      arc.position.copy(p);
+      arc.rotation.z = charge ? 0 : .9;
+      this.scene.add(arc);
+      tween(320, k => { arc.material.opacity = 1 - k; arc.scale.setScalar(1 + k * .6); }).then(() => dispose(arc));
+      this.sparks.burst(p, 40, { speed: 12, colors: ['#ffffff', gold], life: .4, gravity: 6, len: .045, up: .4 });
+      this.particles.burst(p, 60, { speed: 7, colors: [gold, '#ffffff'], size: .12, life: .5, drag: 3 });
+      this.shockwave(target.feet(), gold, charge ? 5 : 3.5, 450);
+      this.dust(target.feet(), charge ? 40 : 16, charge ? 1.3 : .8);
+      if (charge) this.decals.add(target.feet(), { kind: 'crack', size: 3.5, life: 6 });
+      onHit(i);
+    }, 1);
+    if (charge) this.cinema(null);
+  }
+
+  async playLightSpear(caster, target, onHit) {
+    const gold = '#ffd36a';
+    await caster.castStart(gold, { rise: .2, ms: 450 });
+    caster.castEnd();
+    const spear = new THREE.Group();
+    const shaftMat = new THREE.MeshBasicMaterial({ color: hdr('#fff3c4', 2.6) });
+    spear.add(new THREE.Mesh(new THREE.CylinderGeometry(.08, .08, 4, 10), shaftMat));
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(.22, .8, 10), shaftMat);
+    tip.position.y = -2.4;
+    tip.rotation.x = Math.PI;
+    spear.add(tip, glowSprite(gold, 3, 1.6));
+    const end = target.headPos().add(V(0, .6, 0));
+    spear.position.copy(end).add(V(0, 14, 0));
+    this.scene.add(spear);
+    sfx('incoming');
+    const from = spear.position.clone();
+    await tween(420, k => {
+      spear.position.lerpVectors(from, end.clone().add(V(0, 1.6, 0)), k);
+      this.particles.emit({ pos: spear.position.clone().add(V(rand(-.2, .2), 1.5, rand(-.2, .2))), vel: V(0, 3, 0), color: gold, color2: '#ffffff', intensity: 2.4, size: rand(.08, .16), life: .4 });
+    }, ease.inCubic);
+    sfx('thunder');
+    onHit(0);
+    this.lightFlash(end, gold, 120, 500);
+    this.flash('#fff3c4', .35, 250);
+    this.shockwave(target.feet(), gold, 5);
+    this.particles.burst(end, 140, { speed: 8, colors: [gold, '#ffffff'], size: .14, life: .7, drag: 2, kind: PT.star, spin: 4 });
+    this.decals.add(target.feet(), { kind: 'scorch', size: 3, life: 6 });
+    await tween(400, k => { spear.scale.setScalar(1 - k); }, ease.inQuad);
+    dispose(spear);
+  }
+
+  /* Estandarte do reino: fica fincado ao lado do chefe até o fim da luta. */
+  async playRoyalBanner(caster, onHit) {
+    const gold = '#ffd36a';
+    await caster.castStart(gold, { rise: .15, ms: 400 });
+    const n = this.bossProps.length;
+    const flagTex = canvasTexture(256, 320, (g, w, h) => {
+      g.fillStyle = '#a50f28'; g.fillRect(0, 0, w, h);
+      g.fillStyle = '#ffd36a'; g.fillRect(0, 0, w, 18); g.fillRect(0, h - 18, w, 18);
+      g.font = 'bold 170px serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('⚜', w / 2, h / 2);
+    });
+    const banner = new THREE.Group();
+    banner.add(new THREE.Mesh(new THREE.CylinderGeometry(.06, .06, 5, 10), new THREE.MeshStandardMaterial({ color: '#ffd36a', metalness: 1, roughness: .3 })));
+    const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.75, 8, 1), new THREE.MeshStandardMaterial({ map: flagTex, side: THREE.DoubleSide, roughness: .7 }));
+    flag.position.set(-.72, 1.4, 0);
+    banner.add(flag);
+    const home = caster.home.clone().add(V(n ? -1.4 : 1.6, 0, n ? 1.8 : -1.6));
+    banner.position.copy(home).add(V(0, 12, 0));
+    this.scene.add(banner);
+    this.bossProps.push(banner);
+    sfx('whoosh');
+    await tween(450, k => { banner.position.y = home.y + 2.5 + (1 - k) * 10; }, ease.inCubic);
+    sfx('slam');
+    this.shockwave(home, gold, 4);
+    this.dust(home, 30, 1);
+    this.decals.add(home, { kind: 'crack', size: 2.5, life: 30 });
+    banner.userData.update = t => { flag.rotation.y = Math.sin(t * 2 + n) * .15; };
+    onHit(0);
+    await caster.castEnd();
+  }
+
+  /* Golpes que acertam o time inteiro. onHit(i, golpe) é chamado para cada alvo. */
+  async playAoE(ability, caster, targets, onHit) {
+    const hits = ability.hits || 1;
+    if (ability.ult) {
+      this.cinema(caster.home.clone().add(V(-2.8, 3.2, 6)), caster.chest().add(V(0, .8, 0)));
+      sfx('charge');
+      this.shockwave(caster.feet(), '#ffd36a', 6, 900);
+      await caster.castStart('#ffd36a', { rise: .6, ms: 900, swirl: 160 });
+      this.cinema(null);
+    }
+    const center = targets.reduce((c, f) => c.add(f.feet()), V()).multiplyScalar(1 / Math.max(1, targets.length));
+    switch (ability.vfx) {
+      case 'knightSpin': {
+        await caster.castStart('#ffd36a', { rise: .2, ms: 350 });
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(1, .08, 8, 64), new THREE.MeshBasicMaterial({ color: hdr('#fff3c4', 2.6), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+        ring.rotation.x = Math.PI / 2;
+        ring.position.copy(caster.feet()).add(V(0, 1.2, 0));
+        this.scene.add(ring);
+        sfx('whoosh');
+        const dist = targets.map(f => f.feet().distanceTo(caster.feet()));
+        const maxD = Math.max(...dist) + 1;
+        const done = new Set();
+        const startY = caster.root.rotation.y;
+        await tween(800, (k, t) => {
+          caster.root.rotation.y = startY + t * Math.PI * 4;
+          const r = k * maxD;
+          ring.scale.setScalar(r);
+          ring.material.opacity = 1 - k * .6;
+          targets.forEach((f, i) => {
+            if (!done.has(i) && r >= dist[i]) {
+              done.add(i);
+              sfx('hit');
+              this.sparks.burst(f.chest(), 30, { speed: 10, colors: ['#ffffff', '#ffd36a'], life: .4, gravity: 6, len: .04 });
+              onHit(i, 0);
+            }
+          });
+        }, ease.outQuad);
+        caster.root.rotation.y = caster.facing;
+        dispose(ring);
+        caster.castEnd();
+        break;
+      }
+      case 'arrowRain': {
+        await caster.castStart('#ffd36a', { rise: .1, ms: 350 });
+        caster.castEnd();
+        const shaftGeo = new THREE.CylinderGeometry(.025, .025, .9, 5);
+        const headGeo = new THREE.ConeGeometry(.07, .2, 6);
+        const mat = new THREE.MeshStandardMaterial({ color: '#d9c08a', metalness: .3, roughness: .5 });
+        const headMat = new THREE.MeshStandardMaterial({ color: '#c9d1da', metalness: .9, roughness: .3 });
+        for (let h = 0; h < hits; h++) {
+          sfx('whoosh');
+          const arrows = [];
+          targets.forEach((f, i) => {
+            for (let n = 0; n < 7; n++) {
+              const a = new THREE.Group();
+              a.add(new THREE.Mesh(shaftGeo, mat));
+              const head = new THREE.Mesh(headGeo, headMat);
+              head.position.y = -.5; head.rotation.x = Math.PI;
+              a.add(head);
+              const end = f.feet().add(V(rand(-.9, .9), rand(.2, 2), rand(-.8, .8)));
+              a.userData = { end, from: end.clone().add(V(4, 12, -2)), delay: rand(0, .35), i };
+              a.lookAt(a.userData.end.clone().sub(a.userData.from).normalize());
+              a.rotation.x += Math.PI / 2;
+              a.position.copy(a.userData.from);
+              this.scene.add(a);
+              arrows.push(a);
+            }
+          });
+          const landed = new Set();
+          await tween(800, (k, t) => {
+            for (const a of arrows) {
+              const p = Math.min(1, Math.max(0, (t - a.userData.delay) / .55));
+              a.position.lerpVectors(a.userData.from, a.userData.end, ease.inQuad(p));
+              if (p >= 1 && !landed.has(a.userData.i)) {
+                landed.add(a.userData.i);
+                sfx('hit');
+                this.dust(targets[a.userData.i].feet(), 12, .7);
+                onHit(a.userData.i, h);
+              }
+            }
+          }, ease.linear);
+          targets.forEach((_, i) => { if (!landed.has(i)) onHit(i, h); });
+          await wait(250);
+          tween(400, k => arrows.forEach(a => a.scale.setScalar(1 - k))).then(() => arrows.forEach(a => a.removeFromParent()));
+        }
+        await wait(400);
+        shaftGeo.dispose(); headGeo.dispose(); mat.dispose(); headMat.dispose();
+        break;
+      }
+      case 'warCry': {
+        caster.posing = true;
+        await tween(250, k => caster.arms.forEach(a => { a.pivot.rotation.x = -2.6 * k; }), ease.outQuad);
+        this.popText(caster.side, 'POR HONRA!', 'crit');
+        sfx('sonic'); sfx('rumble');
+        for (let n = 0; n < 5; n++) {
+          const ring = new THREE.Mesh(new THREE.TorusGeometry(1, .06, 8, 64), new THREE.MeshBasicMaterial({ color: hdr(n % 2 ? '#ffd36a' : '#ff5d5d', 2.4), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+          ring.rotation.x = Math.PI / 2;
+          ring.position.copy(caster.feet()).add(V(0, 1.6, 0));
+          this.scene.add(ring);
+          tween(900, k => { ring.scale.setScalar(1 + k * 10); ring.material.opacity = 1 - k; }).then(() => dispose(ring));
+          this.shake(.3);
+          await wait(110);
+        }
+        targets.forEach((f, i) => { f.squash(.8); onHit(i, 0); });
+        await wait(500);
+        targets.forEach(f => f.squash(1));
+        await tween(250, k => caster.arms.forEach(a => { a.pivot.rotation.x = -2.6 * (1 - k); }));
+        caster.posing = false;
+        break;
+      }
+      case 'royalJudgment': {
+        caster.castEnd();
+        this.darken(true, 500);
+        this.tint('#2a1a00', .3, 500);
+        const sword = this.makeSword();
+        sword.traverse(o => {
+          if (o.material?.emissive) { o.material = o.material.clone(); o.material.color.set('#e8edf2'); o.material.emissive.set('#ffd36a'); o.material.emissiveIntensity = .5; }
+        });
+        sword.rotation.z = Math.PI;
+        sword.scale.setScalar(3.4);
+        const end = center.clone().add(V(0, 11.5, 0));
+        sword.position.copy(end).add(V(0, 20, 0));
+        this.scene.add(sword);
+        this.cinema(V(center.x + 4, 5, 14), center.clone().add(V(0, 3, 0)));
+        sfx('siren'); sfx('incoming');
+        const from = sword.position.clone();
+        await tween(1100, (k, t) => {
+          sword.position.lerpVectors(from, end, k);
+          sword.userData.spin(t * 4);
+          if (Math.random() < .8) this.particles.emit({ pos: sword.position.clone().add(V(rand(-.5, .5), -6, rand(-.5, .5))), vel: V(0, 4, 0), color: '#ffd36a', color2: '#ffffff', intensity: 2.6, size: rand(.1, .25), life: .5 });
+        }, ease.inCubic);
+        sfx('bigExplosion'); sfx('slam');
+        targets.forEach((_, i) => onHit(i, 0));
+        this.impact(center.clone().add(V(0, 1, 0)), 2.5);
+        this.explode(center.clone().add(V(0, .8, 0)), { scale: 2.6, colors: ['#ffd36a', '#fff3c4', '#ffffff', '#ff9a2b'] });
+        this.shockwave(center, '#ffd36a', 12, 900, 2.6);
+        this.decals.add(center, { kind: 'crack', size: 8, life: 10 });
+        this.debris(center.clone().setY(.4), 20, { speed: 11, size: .35 });
+        this.flash('#fff3c4', .5, 400);
+        this.cinema(null);
+        await wait(700);
+        await tween(500, k => { sword.position.y = end.y + k * 3; sword.scale.setScalar(3.4 * (1 - k)); }, ease.inQuad);
+        dispose(sword);
+        this.tint(null, 0, 600);
+        await this.darken(false, 500);
+        break;
+      }
+      case 'pixelRain': {
+        await caster.castStart('#7a2bff', { rise: .3, ms: 400 });
+        caster.castEnd();
+        const geo = new THREE.BoxGeometry(.3, .3, .3);
+        const mats = ['#33006f', '#5a1aff', '#ff1a3c'].map(c => new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1.3 }));
+        for (let h = 0; h < hits; h++) {
+          sfx('incoming');
+          const cubes = [];
+          targets.forEach((f, i) => {
+            for (let n = 0; n < 8; n++) {
+              const c = new THREE.Mesh(geo, mats[n % 3]);
+              const end = f.feet().add(V(rand(-1, 1), rand(.2, 2.2), rand(-.8, .8)));
+              c.userData = { end, from: end.clone().add(V(rand(-2, 2), 12, rand(-2, 2))), delay: rand(0, .4), i };
+              c.position.copy(c.userData.from);
+              this.scene.add(c);
+              cubes.push(c);
+            }
+          });
+          const landed = new Set();
+          await tween(850, (k, t) => {
+            for (const c of cubes) {
+              const p = Math.min(1, Math.max(0, (t - c.userData.delay) / .5));
+              c.position.lerpVectors(c.userData.from, c.userData.end, ease.inQuad(p));
+              c.rotation.x += .2; c.rotation.y += .15;
+              c.visible = p < 1;
+              if (p >= 1 && !c.userData.done) {
+                c.userData.done = true;
+                this.voxelBurst(c.userData.end, 5, { speed: 4, life: 600 });
+                if (!landed.has(c.userData.i)) { landed.add(c.userData.i); sfx('hit'); onHit(c.userData.i, h); }
+              }
+            }
+          }, ease.linear);
+          targets.forEach((_, i) => { if (!landed.has(i)) onHit(i, h); });
+          cubes.forEach(c => c.removeFromParent());
+          await wait(200);
+        }
+        geo.dispose(); mats.forEach(m => m.dispose());
+        break;
+      }
+      case 'blackHole': {
+        await caster.castStart('#7a2bff', { rise: .4, ms: 450 });
+        caster.castEnd();
+        const at = center.clone().add(V(0, 3.4, 0));
+        const hole = new THREE.Mesh(new THREE.SphereGeometry(.8, 32, 20), new THREE.MeshBasicMaterial({ color: '#000000' }));
+        const disk = new THREE.Mesh(new THREE.TorusGeometry(1.5, .25, 8, 64), new THREE.MeshBasicMaterial({ color: hdr('#7a2bff', 2.2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+        const disk2 = new THREE.Mesh(new THREE.TorusGeometry(2.1, .08, 6, 64), new THREE.MeshBasicMaterial({ color: hdr('#ff1a3c', 2.2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+        disk.rotation.x = 1.2; disk2.rotation.x = 1.3;
+        const hg = new THREE.Group();
+        hg.add(hole, disk, disk2);
+        hg.position.copy(at);
+        hg.scale.setScalar(.01);
+        this.scene.add(hg);
+        this.darken(true, 400);
+        sfx('rumble'); sfx('charge');
+        const homes = targets.map(f => f.root.position.clone());
+        await tween(1500, (k, t) => {
+          hg.scale.setScalar(Math.max(.01, Math.min(1, t * 2.5)));
+          disk.rotation.z += .08; disk2.rotation.z -= .05;
+          // puxa todo mundo e as partículas da arena para o centro
+          targets.forEach((f, i) => {
+            f.root.position.lerpVectors(homes[i], at.clone().setY(homes[i].y + t * .8), t * .3);
+            f.squash(1 + Math.sin(t * 30 + i) * .06);
+          });
+          for (let n = 0; n < 5; n++) {
+            const off = V(rand(-1, 1), rand(-.6, .6), rand(-1, 1)).normalize().multiplyScalar(rand(3, 6));
+            this.particles.emit({ pos: at.clone().add(off), vel: off.clone().multiplyScalar(-1.6), color: '#ffffff', color2: '#7a2bff', intensity: 2.4, size: rand(.06, .14), life: .6 });
+          }
+          this.shake(.2);
+        }, ease.inQuad);
+        // colapsa e explode
+        sfx('bigExplosion');
+        await tween(180, k => hg.scale.setScalar(1 - k * .95), ease.inCubic);
+        targets.forEach((f, i) => { f.squash(1); onHit(i, 0); });
+        this.flash('#7a2bff', .5, 300);
+        this.impact(at, 2.4);
+        this.shockwave(center, '#7a2bff', 10, 800, 2.4);
+        this.voxelBurst(at, 80, { speed: 10 });
+        dispose(hg);
+        await tween(450, k => targets.forEach((f, i) => f.root.position.lerpVectors(f.root.position, homes[i], k)), ease.outBack);
+        targets.forEach((f, i) => f.root.position.copy(homes[i]));
+        await this.darken(false, 400);
+        break;
+      }
+      case 'voidEcho': {
+        caster.posing = true;
+        await tween(300, k => caster.arms.forEach(a => { a.pivot.rotation.z = a.s * (.14 + 1.2 * k); }), ease.outQuad);
+        sfx('sonic'); sfx('rumble');
+        const done = new Set();
+        const dist = targets.map(f => f.feet().distanceTo(caster.feet()));
+        for (let n = 0; n < 4; n++) {
+          const ring = new THREE.Mesh(new THREE.TorusGeometry(1, .14, 8, 64), new THREE.MeshBasicMaterial({ color: n % 2 ? hdr('#7a2bff', 2.2) : new THREE.Color('#000000'), transparent: true, opacity: .9, blending: n % 2 ? THREE.AdditiveBlending : THREE.NormalBlending, depthWrite: false }));
+          ring.rotation.x = Math.PI / 2;
+          ring.position.copy(caster.feet()).add(V(0, 1.2, 0));
+          this.scene.add(ring);
+          tween(1100, k => {
+            const r = 1 + k * 12;
+            ring.scale.setScalar(r);
+            ring.material.opacity = .9 * (1 - k);
+            if (n === 0) targets.forEach((f, i) => { if (!done.has(i) && r >= dist[i]) { done.add(i); sfx('hit'); f.squash(.8); onHit(i, 0); this.popText(f.side, '−✦', 'warn'); } });
+          }).then(() => dispose(ring));
+          await wait(160);
+        }
+        await wait(800);
+        targets.forEach((f, i) => { f.squash(1); if (!done.has(i)) onHit(i, 0); });
+        await tween(250, k => caster.arms.forEach(a => { a.pivot.rotation.z = a.s * (1.34 - 1.2 * k); }));
+        caster.posing = false;
+        break;
+      }
+      case 'silence': {
+        sfx('denied');
+        this.screenFilter('grayscale(1) contrast(1.3)', 1500, 700);
+        this.darken(true, 200);
+        const dots = this.emojiSprite('🤫', 3);
+        dots.position.copy(caster.headPos()).add(V(-1.4, 1.2, .5));
+        this.scene.add(dots);
+        await tween(900, (k, t) => { dots.scale.setScalar(3 + Math.sin(t * Math.PI) * .6); }, ease.linear);
+        dispose(dots);
+        this.shockwave(center, '#ffffff', 10, 700, 1.6);
+        targets.forEach((f, i) => { f.squash(.85); onHit(i, 0); });
+        this.impact(center.clone().add(V(0, 1, 0)), 1.4);
+        await wait(400);
+        targets.forEach(f => f.squash(1));
+        await this.darken(false, 500);
+        break;
+      }
+      case 'dimensionCollapse': {
+        caster.castEnd();
+        this.darken(true, 500);
+        this.tint('#14002a', .35, 500);
+        this.cinema(V(center.x + 3, 6, 15), center.clone().add(V(0, 3, 0)));
+        sfx('rumble'); sfx('siren');
+        // o chão vira pixels e sobe num redemoinho
+        const geo = new THREE.BoxGeometry(.5, .5, .5);
+        const mats = ['#2a2440', '#33006f', '#5a1aff', '#1e003c'].map(c => new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: .8 }));
+        const vortex = center.clone().add(V(0, 6, 0));
+        const tiles = Array.from({ length: 70 }, (_, i) => {
+          const c = new THREE.Mesh(geo, mats[i % 4]);
+          const a = rand(0, Math.PI * 2), r = rand(2, 9);
+          c.userData = { a, r, y: 0, speed: rand(1.5, 3), delay: rand(0, .35) };
+          c.position.set(center.x + Math.cos(a) * r, -.2, center.z + Math.sin(a) * r);
+          c.castShadow = true;
+          this.scene.add(c);
+          return c;
+        });
+        await tween(2000, (k, t) => {
+          for (const c of tiles) {
+            const p = Math.min(1, Math.max(0, (t - c.userData.delay) / (1 - c.userData.delay)));
+            const a = c.userData.a + p * c.userData.speed * 4;
+            const r = c.userData.r * (1 - p * .85);
+            c.position.set(vortex.x + Math.cos(a) * r, THREE.MathUtils.lerp(-.2, vortex.y, ease.inOut(p)), vortex.z + Math.sin(a) * r);
+            c.rotation.x += .1; c.rotation.y += .07;
+          }
+          this.shake(.15 + t * .3);
+          if (Math.random() < .4) this.particles.emit({ pos: vortex.clone().add(V(rand(-1, 1), rand(-1, 1), rand(-1, 1))), color: '#ffffff', color2: '#7a2bff', intensity: 2.6, size: rand(.1, .3), life: .5 });
+        }, ease.linear);
+        // a dimensão desaba: cores invertidas e tudo cai em cima do time
+        this.screenFilter('invert(1) hue-rotate(180deg) contrast(1.3)', 450, 300);
+        sfx('incoming');
+        const tops = tiles.map(c => c.position.clone());
+        const ends = tiles.map(() => center.clone().add(V(rand(-2.5, 2.5), rand(0, .6), rand(-2, 2))));
+        await tween(420, k => tiles.forEach((c, i) => c.position.lerpVectors(tops[i], ends[i], k)), ease.inCubic);
+        sfx('bigExplosion'); sfx('slam');
+        targets.forEach((_, i) => onHit(i, 0));
+        this.impact(center.clone().add(V(0, 1, 0)), 2.6);
+        this.flash('#ffffff', .6, 400);
+        this.shockwave(center, '#7a2bff', 14, 1000, 2.8);
+        this.shockwave(center, '#ff1a3c', 8, 700, 2);
+        this.decals.add(center, { kind: 'crack', size: 9, life: 10 });
+        this.voxelBurst(center.clone().add(V(0, .5, 0)), 90, { speed: 11 });
+        tiles.forEach(c => c.removeFromParent());
+        geo.dispose(); mats.forEach(m => m.dispose());
+        this.cinema(null);
+        await wait(500);
+        this.tint(null, 0, 600);
+        await this.darken(false, 500);
+        break;
+      }
+      case 'eternalAbyss': {
+        caster.castEnd();
+        this.darken(true, 500);
+        this.tint('#2a0008', .3, 500);
+        // dois olhos gigantes se abrem no céu
+        const eyeGroup = new THREE.Group();
+        const eyeGeo = new THREE.BoxGeometry(1.4, 1.4, .4);
+        const eyeMat = new THREE.MeshBasicMaterial({ color: hdr('#ff1a3c', 3) });
+        const eyes = [-1, 1].map(s => {
+          const e = new THREE.Mesh(eyeGeo, eyeMat);
+          e.position.set(s * 2.4, 0, 0);
+          e.add(glowSprite('#ff1a3c', 6, 1.2));
+          eyeGroup.add(e);
+          return e;
+        });
+        eyeGroup.position.set(center.x + 2, 9, -9);
+        this.scene.add(eyeGroup);
+        this.cinema(V(center.x, 3, 13), V(center.x + 1, 6, -6));
+        sfx('siren'); sfx('rumble');
+        await tween(900, (k, t) => eyes.forEach(e => { e.scale.y = Math.max(.02, k); }), ease.outBack);
+        this.cinema(null);
+        for (let h = 0; h < hits; h++) {
+          await Promise.all(targets.map((f, i) => wait(i * 140).then(async () => {
+            const eye = eyes[(i + h) % 2].getWorldPosition(V());
+            await this.strike(f, '#ff1a3c', { from: eye, thick: 1.6 });
+            onHit(i, h);
+            this.voxelBurst(f.chest(), 14, { speed: 6, life: 700 });
+          })));
+          await wait(250);
+        }
+        await tween(400, k => eyes.forEach(e => { e.scale.y = Math.max(.02, 1 - k); }));
+        eyeGroup.removeFromParent(); eyeGeo.dispose(); eyeMat.dispose();
+        this.tint(null, 0, 500);
+        await this.darken(false, 500);
+        break;
+      }
+      case 'phantomCavalry': {
+        caster.castEnd();
+        this.darken(true, 400);
+        this.tint('#001a2a', .3, 400);
+        const ghost = new THREE.MeshBasicMaterial({ color: hdr('#7fe8ff', 1.6), transparent: true, opacity: .55, blending: THREE.AdditiveBlending, depthWrite: false });
+        const makeRider = () => {
+          const g = new THREE.Group();
+          const box = (w, h, d, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), ghost); m.position.set(x, y, z); g.add(m); return m; };
+          box(1.5, .6, .5, 0, 1.2, 0);
+          box(.35, .8, .35, .75, 1.6, 0).rotation.z = -.5;
+          box(.6, .3, .3, 1.05, 2, 0);
+          g.userData.legs = [[-.55, .2], [-.55, -.2], [.5, .2], [.5, -.2]].map(([x, z]) => box(.14, .9, .14, x, .45, z));
+          box(.4, .8, .4, -.1, 2, 0);
+          const lance = box(2.4, .06, .06, 1.1, 2.1, .25);
+          lance.rotation.z = -.1;
+          g.add(glowSprite('#7fe8ff', 3, .8));
+          return g;
+        };
+        this.popText(caster.side, 'AVANTE!', 'crit');
+        for (let h = 0; h < hits; h++) {
+          sfx('rumble'); sfx('whoosh');
+          const riders = targets.map((f, i) => {
+            const r = makeRider();
+            r.rotation.y = Math.PI; // galopam da direita para a esquerda
+            r.position.set(10 + i * 1.2, 0, f.feet().z);
+            r.userData.i = i;
+            this.scene.add(r);
+            return r;
+          });
+          const done = new Set();
+          await tween(1100, (k, t) => {
+            for (const r of riders) {
+              r.position.x = 10 + r.userData.i * 1.2 - k * 22;
+              r.position.y = Math.abs(Math.sin(t * 30)) * .15;
+              r.userData.legs.forEach((l, n) => { l.rotation.z = Math.sin(t * 40 + n * 1.6) * .6; });
+              const f = targets[r.userData.i];
+              if (!done.has(r.userData.i) && r.position.x <= f.feet().x + .4) {
+                done.add(r.userData.i);
+                sfx('hit');
+                this.sparks.burst(f.chest(), 30, { speed: 10, colors: ['#ffffff', '#7fe8ff'], life: .4, gravity: 4, len: .04 });
+                onHit(r.userData.i, h);
+              }
+              if (Math.random() < .4) this.smoke.emit({ pos: r.position.clone().add(V(0, .2, 0)), vel: V(1, .5, 0), color: '#9fe8ff', size: .8, life: .7, alpha: .25 });
+            }
+          }, ease.linear);
+          targets.forEach((_, i) => { if (!done.has(i)) onHit(i, h); });
+          riders.forEach(r => r.removeFromParent());
+        }
+        ghost.dispose();
+        this.tint(null, 0, 500);
+        await this.darken(false, 400);
+        break;
+      }
+      default:
+        targets.forEach((_, i) => onHit(i, 0));
+    }
+    if (caster.posing && ability.ult) await caster.castEnd();
+  }
+
   /* ---------------------------------------------------------------- combos em dupla */
 
   /* O parceiro aparece ao lado (um pouco atrás) de quem chamou o combo. */
@@ -2159,7 +4372,9 @@ export class Arena {
 
   /* Coreografia de cada combo: junta os poderes dos dois. `hit()` aplica um golpe. */
   async playDuo(a, caster, partnerChar, target, onHit) {
-    const assist = await this.summonAssist(caster, partnerChar);
+    // na batalha de boss o parceiro já está em campo: ele mesmo ajuda
+    const onField = [...this.squad].find(f => f !== caster && !f.dead && f.char.id === partnerChar.id);
+    const assist = onField || await this.summonAssist(caster, partnerChar);
     const who = id => (baseId(caster.char) === id ? caster : assist);
     const total = a.hits || 1;
     let k = 0;
@@ -2243,6 +4458,60 @@ export class Arena {
           await this.playHundredPunches(jd, target, () => hit(), total - 1);
           break;
         }
+        case 'racha-japones':
+          // os dois carros apostam corrida até o alvo
+          await Promise.all([
+            this.playCar(who('paulo'), target, hit),
+            wait(350).then(() => this.jdmCar(who('joao'), target, hit, { camera: false })),
+          ]);
+          break;
+        case 'prova-de-calculo':
+          await this.playLabelRain(who('lordv'), target, hit, total - 1, ['∫ x² dx = ?', 'lim h→0', 'Δ²f(x) = ?', 'QUESTÃO 7: CALCULE']);
+          await this.playFiniteDiff(who('joao'), target, hit);
+          break;
+        case 'curto-circuito':
+          await this.playPoleZap(who('thiago'), target, hit);
+          await this.strike(who('alexlei'), '#ffd84a', { thick: 1.2 });
+          await this.playCombatBot(who('alexlei'), target, () => {
+            hit();
+            this.strike(target, '#9fe8ff', { thick: 1.4 });
+          });
+          hit();
+          break;
+        case 'firmware-sexta':
+          await this.playLabelRain(who('daniel'), target, hit, 1, ['firmware v6.6.6 (sem teste)']);
+          await this.playMissileTurret(who('alexlei'), target, hit, 6);
+          break;
+        case 'mare-alta':
+          await this.playTritonWave(who('econogui'), target, hit);
+          await this.playTsunami(who('aoki'), target, hit);
+          break;
+        case 'bolsa-valores':
+          await this.playMeeting(who('paulo'), target, hit);
+          for (let i = 0; i < total - 1; i++) {
+            sfx('hit');
+            this.billBurst(target.headPos().add(V(0, 3, 0)), 40, { speed: 3, gravity: 5 });
+            await wait(450);
+            hit();
+            this.impact(target.chest(), .9);
+          }
+          this.comicText('CRASH', target.headPos().add(V(0, 1.4, .4)), '#ff5d5d', 3.4);
+          break;
+        case 'tapao-eletrico':
+          await who('thiago').castStart('#ffd84a');
+          for (let i = 0; i < total - 1; i++) {
+            await this.strike(who('leo'), '#ffd84a', { thick: 1.2, offset: V(0, .4, 0) });
+            this.sparks.burst(who('leo').chest(), 30, { speed: 9, colors: ['#ffd84a', '#ffffff'], life: .4, gravity: 3, len: .05 });
+            await this.strike(target, '#9fe8ff', { thick: 1 });
+            hit();
+          }
+          who('thiago').castEnd();
+          await this.playEarSlap(who('leo'), target, () => { hit(); this.strike(target, '#ffd84a', { thick: 1.6 }); });
+          break;
+        case 'garca-cachoeira':
+          await this.playTsunami(who('aoki'), target, hit);
+          await this.playCraneKick(who('leo'), target, hit);
+          break;
         case 'controle-na-mao':
           await this.playLabelRain(who('lordv'), target, hit, total - 1, ['↑ ↑ ↓ ↓', '← → ← →', 'B  A  START']);
           await this.playKamehameha(who('johndoe'), target, hit);
@@ -2252,7 +4521,10 @@ export class Arena {
       }
     } finally {
       while (k < total) hit();
-      await this.dismissAssist(assist);
+      if (onField) {
+        onField.posing = false;
+        onField.root.position.copy(onField.home);
+      } else await this.dismissAssist(assist);
     }
   }
 
@@ -2283,8 +4555,9 @@ export class Arena {
     if (this.fighters[side] === f) this.fighters[side] = null;
     this.flash('#ff2a2a', .5);
     const face = await this.face(nextChar);
-    const nf = new Fighter(this, nextChar, side, face);
+    const nf = new Fighter(this, nextChar, side, face, f.home);
     this.fighters[side] = nf;
+    if (this.squad.delete(f)) this.squad.add(nf);
     this.particles.burst(nf.chest(), 220, { speed: 9, colors: ['#ff2a2a', '#ffffff', '#5a0000'], size: .16, life: 1.2, drag: 2 });
     this.shockwave(nf.feet(), '#ff2a2a', 8, 900);
     this.shake(1.2);
@@ -2712,6 +4985,75 @@ export class Arena {
         break;
       case 'galaxyFold':
         await this.playGalaxyFold(caster, target, onHit, hits);
+        break;
+      case 'miguel':
+        await this.playMiguel(caster, target, onHit);
+        break;
+      case 'finiteDiff':
+        await this.playFiniteDiff(caster, target, onHit);
+        break;
+      case 'dimensionSword':
+        await this.playDimensionSword(caster, target, onHit);
+        break;
+      case 'droneSwarm':
+        await this.playDroneSwarm(caster, target, onHit, hits);
+        break;
+      case 'combatBot':
+        await this.playCombatBot(caster, target, onHit);
+        break;
+      case 'missileTurret':
+        await this.playMissileTurret(caster, target, onHit, hits);
+        break;
+      case 'phoenixMecha':
+        await this.playPhoenixMecha(caster, target, onHit);
+        break;
+      case 'tritonWave':
+        await this.playTritonWave(caster, target, onHit);
+        break;
+      case 'itDepends':
+        await this.playItDepends(caster, target, onHit, ability.outcome);
+        break;
+      case 'moneyPrinter':
+        await this.playMoneyPrinter(caster, target, onHit);
+        break;
+      case 'earSlap':
+        await this.playEarSlap(caster, target, onHit);
+        break;
+      case 'footStomp':
+        await this.playFootStomp(caster, target, onHit);
+        break;
+      case 'pinch':
+        await this.playPinch(caster, target, onHit, hits);
+        break;
+      case 'craneKick':
+        await this.playCraneKick(caster, target, onHit);
+        break;
+      case 'voidTendril':
+        await this.playVoidTendril(caster, target, onHit);
+        break;
+      case 'crimsonGaze':
+        await this.playCrimsonGaze(caster, target, onHit);
+        break;
+      case 'fragment':
+        await this.playFragment(caster, target, onHit);
+        break;
+      case 'voidMaw':
+        await this.playVoidMaw(caster, target, onHit);
+        break;
+      case 'erase':
+        await this.playErase(caster, target, onHit);
+        break;
+      case 'knightSlash':
+        await this.playKnightStrike(caster, target, onHit, false);
+        break;
+      case 'knightCharge':
+        await this.playKnightStrike(caster, target, onHit, true);
+        break;
+      case 'lightSpear':
+        await this.playLightSpear(caster, target, onHit);
+        break;
+      case 'royalBanner':
+        await this.playRoyalBanner(caster, onHit);
         break;
       case 'erpPortal':
         await this.playErpPortal(caster, target, onHit);
