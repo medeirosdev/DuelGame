@@ -30,9 +30,13 @@ export { wait, setTimeScale, THEMES };
 async function faceTexture(char) {
   const img = await loadImage(photoUrl(char));
   const tex = canvasTexture(512, 512, (g, S) => {
-    const { cx, cy, size } = char.face;
-    const side = size * img.width;
-    g.drawImage(img, cx * img.width - side / 2, cy * img.height - side / 2, side, side, 0, 0, S, S);
+    const { cx, cy, size, tilt = 0 } = char.face;
+    const k = S / (size * img.width);
+    g.save();
+    g.translate(S / 2, S / 2);
+    g.rotate(-tilt * Math.PI / 180); // endireita selfie torta
+    g.drawImage(img, -cx * img.width * k, -cy * img.height * k, img.width * k, img.height * k);
+    g.restore();
     g.globalCompositeOperation = 'destination-in';
     const grad = g.createRadialGradient(S / 2, S / 2, S * .3, S / 2, S / 2, S * .5);
     grad.addColorStop(0, '#000');
@@ -4583,7 +4587,10 @@ export class Arena {
           break;
         default:
           // combos dos Inéditos: cada passo é o golpe de um dos dois
-          for (const [id, vfx, n] of a.duo.steps || []) await POWERS[vfx].call(this, who(id), target, hit, n, a);
+          for (const [id, vfx, n] of a.duo.steps || []) {
+            const fn = POWERS[vfx] || this[`play${vfx[0].toUpperCase()}${vfx.slice(1)}`]; // vale golpe antigo também
+            await fn.call(this, who(id), target, hit, n, a);
+          }
           hit();
       }
     } finally {

@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Golpes dos Inéditos (heroes.js). Cada função de POWERS roda com `this` =
+   Golpes dos Inéditos (heroes.js) e do Anderson. Cada função de POWERS roda com `this` =
    Arena e recebe (caster, target, onHit, hits, ability). Regras da casa:
    - chamar onHit(i) exatamente `hits` vezes, com i de 0 a hits-1;
    - devolver os dois lutadores ao lugar no fim (os combos encadeiam golpes).
@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { V, rand, pick, ease, tween, wait, hdr, glowSprite, canvasTexture, dispose } from './util.js';
 import { sfx } from './sfx.js';
-import { yarnBall, orange, chili, gear, clockFace } from './heroes3d.js';
+import { yarnBall, orange, chili, gear, clockFace, hookMesh } from './heroes3d.js';
 
 const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: .6, ...o });
 const lit = (color, k = 1.2, o = {}) => std(color, { emissive: color, emissiveIntensity: k, ...o });
@@ -93,6 +93,17 @@ export const PowerTools = {
     await this.sprint(f, [f.home.clone()], ms);
     f.root.rotation.y = f.facing;
     f.posing = false;
+  },
+
+  /* Cabo flexível: set(pontos) redesenha, remove() apaga. */
+  cord(color = '#17181c', radius = .045) {
+    const mesh = new THREE.Mesh(new THREE.BufferGeometry(), std(color, { roughness: .5, emissive: '#ffb02e', emissiveIntensity: .12 }));
+    mesh.frustumCulled = false; mesh.castShadow = true;
+    this.scene.add(mesh);
+    return {
+      set: points => { mesh.geometry.dispose(); mesh.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), Math.max(28, points.length * 2), radius, 7); },
+      remove: () => dispose(mesh),
+    };
   },
 
   /* Suspende o alvo (tornado, ímã, gravidade): fn recebe a altura 0→1. */
@@ -180,6 +191,90 @@ const SCRAP = [
   () => gear(.6, 10, std('#b5642c', { metalness: .7, roughness: .5 })),
   () => build([box(1.2, .9, .16, .05), std('#2a2d33')], [new THREE.PlaneGeometry(1.05, .74), lit('#6fd8ff', .9), 0, 0, .09]),
 ];
+
+/* Plugue de três pinos (a ponta do cabo de força). */
+function makePlug(scale = 1.2) {
+  const rubber = std('#1b1d22', { roughness: .5 }), brass = std('#ffcf6b', { metalness: .9, roughness: .25 });
+  const g = build([box(.24, .2, .18, .05), rubber], [new THREE.CylinderGeometry(.045, .07, .16, 12), rubber, -.18, 0, 0, 0, 0, Math.PI / 2]);
+  for (const [y, z] of [[.05, -.045], [.05, .045], [-.05, 0]]) g.add(build([new THREE.CylinderGeometry(.016, .016, .13, 8), brass, .17, y, z, 0, 0, Math.PI / 2]));
+  g.scale.setScalar(scale);
+  return g;
+}
+
+/* Fonte de computador: ventoinha na frente, etiqueta suspeita em cima, tomada do lado. */
+function makePSU(scale = 1) {
+  const steel = std('#23262c', { metalness: .75, roughness: .35 }), grill = std('#b9c2ca', { metalness: .95, roughness: .2 });
+  const label = canvasTexture(256, 160, (g, w, h) => {
+    g.fillStyle = '#ffd23a'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#17181c'; g.textAlign = 'center';
+    g.font = '900 54px sans-serif'; g.fillText('1200W', w / 2, 62);
+    g.font = '700 22px sans-serif'; g.fillText('(uns 300 de verdade)', w / 2, 94);
+    g.font = '900 24px sans-serif'; g.fillStyle = '#c4201a'; g.fillText('⚠ NÃO ABRIR ⚠', w / 2, 138);
+  });
+  const g = build([box(1.2, .95, .95, .05), steel, 0, .5, 0], [new THREE.PlaneGeometry(.95, .6), std('#ffffff', { map: label }), 0, .985, 0, -Math.PI / 2]);
+  g.add(build([new THREE.CircleGeometry(.38, 32), std('#0b0c0e'), -.12, .5, .478]));
+  const fan = new THREE.Group(); fan.position.set(-.12, .5, .49);
+  for (let i = 0; i < 7; i++) { const b = build([new THREE.BoxGeometry(.13, .3, .012), std('#5a6470', { roughness: .4 }), 0, .19, 0, .35]); const p = new THREE.Group(); p.rotation.z = i * Math.PI * 2 / 7; p.add(b); fan.add(p); }
+  fan.add(build([new THREE.CylinderGeometry(.09, .09, .04, 18), std('#ffb02e'), 0, 0, .01, Math.PI / 2]));
+  g.add(fan);
+  for (const r of [.14, .26, .38]) g.add(build([new THREE.TorusGeometry(r, .012, 6, 34), grill, -.12, .5, .53]));
+  for (const a of [.78, -.78]) g.add(build([new THREE.BoxGeometry(.76, .02, .015), grill, -.12, .5, .53, 0, 0, a]));
+  const led = new THREE.MeshBasicMaterial({ color: hdr('#7dff5a', 3) });
+  g.add(build([new THREE.SphereGeometry(.045, 12, 10), led, .46, .78, .48], [box(.14, .2, .05, .02), std('#c4201a'), .46, .55, .48], [box(.2, .17, .04, .02), std('#0b0c0e'), .46, .26, .48]));
+  ['#ffd23a', '#e0281e', '#17181c', '#ff7a1a'].forEach((c, i) => { // rabicho de cabos
+    const path = new THREE.CatmullRomCurve3([V(-.58, .6 - i * .07, -.2 + i * .1), V(-.85, .55, -.2 + i * .12), V(-1.02, .12, -.1 + i * .13), V(-1.25 - i * .06, .06, .1 + i * .1)]);
+    g.add(build([new THREE.TubeGeometry(path, 16, .025, 6), std(c, { roughness: .5 })]));
+  });
+  g.userData = { fan, led, socket: V(.46, .26, .56) };
+  g.scale.setScalar(scale);
+  return g;
+}
+
+/* Bomba atômica de desenho animado, com o bico para baixo (−Y). */
+function makeNuke() {
+  const body = std('#5d6b3a', { metalness: .35, roughness: .4 }), yellow = std('#ffd23a', { roughness: .4 }), dark = std('#2c331c', { metalness: .4 });
+  const sign = canvasTexture(256, 256, (g, S) => {
+    const c = S / 2;
+    g.fillStyle = '#ffd23a'; g.beginPath(); g.arc(c, c, c, 0, 7); g.fill();
+    g.fillStyle = '#17181c';
+    for (let i = 0; i < 3; i++) { const a = -Math.PI / 2 + i * Math.PI * 2 / 3 + Math.PI / 3; g.beginPath(); g.moveTo(c, c); g.arc(c, c, S * .42, a - .52, a + .52); g.fill(); }
+    g.fillStyle = '#ffd23a'; g.beginPath(); g.arc(c, c, S * .12, 0, 7); g.fill();
+    g.fillStyle = '#17181c'; g.beginPath(); g.arc(c, c, S * .075, 0, 7); g.fill();
+  });
+  const shell = new THREE.Mesh(new THREE.SphereGeometry(.85, 36, 26), body); shell.scale.set(1, 1.45, 1); shell.castShadow = true;
+  const g = new THREE.Group(); g.add(shell);
+  g.add(build([new THREE.CylinderGeometry(.35, .62, .8, 24), body, 0, 1.35, 0], [new THREE.TorusGeometry(.83, .05, 8, 40), yellow, 0, .3, 0, Math.PI / 2], [new THREE.TorusGeometry(.83, .05, 8, 40), yellow, 0, -.3, 0, Math.PI / 2], [new THREE.CylinderGeometry(.6, .6, .3, 26, 1, true), std('#2c331c', { side: THREE.DoubleSide }), 0, 1.9, 0]));
+  for (let i = 0; i < 4; i++) { const f = new THREE.Group(); f.rotation.y = i * Math.PI / 2; f.add(build([box(.62, .7, .05, .02), dark, .42, 1.65, 0])); g.add(f); }
+  for (let i = 0; i < 4; i++) { const s = new THREE.Group(); s.rotation.y = i * Math.PI / 2; s.add(build([new THREE.CircleGeometry(.24, 30), std('#ffffff', { map: sign }), 0, 0, .868])); g.add(s); }
+  const lamp = new THREE.MeshBasicMaterial({ color: hdr('#ff2a1a', 3) });
+  g.add(build([new THREE.SphereGeometry(.11, 14, 10), lamp, 0, -1.27, 0]));
+  g.userData.lamp = lamp;
+  return g;
+}
+
+/* Cogumelo: caule, saia e copa feitos de bolotas que esfriam de brasa a fumaça. */
+function makeMushroom() {
+  const g = new THREE.Group(), puffs = [], hot = new THREE.Color('#ff7a1a'), cold = new THREE.Color('#2a1c16');
+  const puff = (r, at) => {
+    const m = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 3), std('#c99a72', { roughness: 1, emissive: '#ff7a1a', emissiveIntensity: 1.2, transparent: true }));
+    g.add(m); puffs.push({ m, at, seed: rand(0, 6.28) });
+  };
+  for (let i = 0; i < 8; i++) puff(rand(.55, .75) + (i === 0 ? .35 : 0), (k, s) => V(Math.sin(i * 2.1) * .22, i * .62 * k + .2, Math.cos(i * 2.1) * .2));
+  for (let i = 0; i < 9; i++) { const a = i / 9 * Math.PI * 2; puff(.62, k => V(Math.cos(a) * (.6 + k * 1.1), .25, Math.sin(a) * (.5 + k * .8))); }
+  for (let i = 0; i < 13; i++) { const a = i / 13 * Math.PI * 2; puff(rand(.95, 1.2), (k, t) => V(Math.cos(a + t * .5) * (.5 + k * 1.75), 5.1 * k + Math.sin(t * 7 + i) * .08, Math.sin(a + t * .5) * (.4 + k * 1.35))); }
+  for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; puff(1.25, k => V(Math.cos(a) * k * .95, 5.95 * k, Math.sin(a) * k * .75)); }
+  puff(1.5, k => V(0, 6.5 * k, 0));
+  g.userData.grow = t => {
+    const k = ease.outCubic(Math.min(1, t * 1.7)), fade = t > .72 ? Math.max(0, 1 - (t - .72) / .28) : 1;
+    for (const { m, at, seed } of puffs) {
+      m.position.copy(at(k, t)); m.scale.setScalar((.25 + .75 * k) * (1 + Math.sin(t * 9 + seed) * .05) * (1 + (1 - fade) * .35));
+      m.rotation.y = seed + t * 2;
+      m.material.emissive.lerpColors(hot, cold, Math.min(1, t * 1.35)); m.material.emissiveIntensity = 1.3 - t * .9; m.material.opacity = fade;
+    }
+  };
+  g.userData.grow(0);
+  return g;
+}
 
 /* ================================================================ golpes */
 export const POWERS = {
@@ -1093,6 +1188,332 @@ export const POWERS = {
     await tween(800, k => { boom.scale.setScalar(.4 + k * 5.5); boom.material.opacity = .95 * (1 - k); shell.scale.setScalar(.4 + k * 8); shell.material.opacity = .6 * (1 - k); }, ease.outCubic);
     dispose(boom); dispose(shell);
     this.cinema(null); this.tint(null, 0, 700); await this.darken(false, 600);
+  },
+
+  /* ---------------------------------------------------------------- Sargento Tussy */
+  async wormPunch(caster, target, onHit) {
+    const d = dirOf(caster, target), arm = caster.punchArm(), fist = arm.fist;
+    const p0 = caster.home.clone(), near = target.home.clone().add(V(-d * 1.35, 0, .2));
+    caster.posing = true;
+    caster.twistTo = -.8 * arm.s;
+    sfx('boing');
+    await tween(330, (k, t) => { // enrola feito mola, com a luva crescendo
+      caster.squash(1 - .4 * k); arm.pivot.rotation.x = .9 * k; fist.scale.setScalar(1 + k * .9); caster.body.rotation.z = Math.sin(t * 50) * .03 * t;
+    }, ease.outQuad);
+    sfx('whoosh');
+    await tween(260, (k, t) => {
+      caster.root.position.lerpVectors(p0, near, k); caster.root.position.y = Math.sin(t * Math.PI) * 1.1;
+      caster.squash(.6 + .75 * Math.sin(t * Math.PI * .75)); caster.body.rotation.z = -d * .35 * Math.sin(t * Math.PI);
+    }, ease.inQuad);
+    caster.twistTo = .9 * arm.s;
+    await tween(120, k => { arm.pivot.rotation.x = lerp(.9, -2.2, k); fist.scale.setScalar(1.9 + k * 1.1); caster.squash(1 + .2 * k); this.trail(caster.hand(caster.arms.indexOf(arm)), '#ffffff', '#ff3b2f', { n: 4, size: .34 }); }, ease.inCubic);
+    const at = target.headPos();
+    this.pow(at, '#ff3b2f', { scale: 1.25, sound: 'punch', word: pick(['PIMBA!', 'TOMA, RECRUTA!', 'SENTIDO!']) });
+    this.impact(at, 1.5);
+    onHit(0);
+    await wait(150);
+    caster.twistTo = 0; caster.body.rotation.z = 0;
+    await tween(400, (k, t) => {
+      caster.root.position.lerpVectors(near, p0, k); caster.root.position.y = Math.sin(t * Math.PI) * .9;
+      arm.pivot.rotation.x = -2.2 * (1 - k); fist.scale.setScalar(3 - 2 * k); caster.squash(1.2 - .2 * k);
+    }, ease.inOut);
+    caster.root.position.copy(p0);
+    fist.scale.setScalar(1); caster.squash(1);
+    caster.posing = false;
+  },
+
+  async wormMissile(caster, target, onHit) {
+    const d = dirOf(caster, target);
+    caster.posing = true;
+    const olive = std('#5d6f2c', { roughness: .4, metalness: .3 }), red = std('#e0281e', { roughness: .3 }), white = std('#fffdf2'), ink = std('#120d08');
+    const rocket = build([new THREE.CylinderGeometry(.2, .2, .95, 22), olive, 0, 0, 0, Math.PI / 2], [new THREE.SphereGeometry(.2, 20, 14), red, 0, 0, .48], [new THREE.TorusGeometry(.2, .025, 8, 22), white, 0, 0, .3],
+      [new THREE.SphereGeometry(.08, 12, 10), white, -.12, .17, .3], [new THREE.SphereGeometry(.06, 12, 10), white, .12, .17, .3], [new THREE.SphereGeometry(.035, 8, 8), ink, -.1, .21, .35], [new THREE.SphereGeometry(.03, 8, 8), ink, .14, .19, .34]);
+    for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + .78; rocket.add(build([box(.03, .3, .3, .01), red, Math.cos(a) * .27, Math.sin(a) * .27, -.4, 0, 0, a - Math.PI / 2])); }
+    const flame = glowSprite('#ffb03a', .8, 2.4); flame.position.z = -.65; rocket.add(flame);
+    const from = caster.headPos().add(V(d * .2, .95, .1)), to = target.chest();
+    this.place(rocket, from); rocket.lookAt(from.clone().add(V(d, 1.4, 0)));
+    await tween(330, k => { rocket.scale.setScalar(Math.max(.01, k) * 1.3); caster.arms.forEach(a => { a.pivot.rotation.x = -2.7 * k; }); }, ease.outBack);
+    caster.squash(.82); caster.recoil.v += 6;
+    tween(300, k => caster.squash(.82 + .18 * k), ease.outBack);
+    sfx('incoming'); sfx('fire');
+    this.dust(caster.feet(), 20, .8);
+    // sobe, se perde numa volta, "pensa" e só então mergulha no alvo
+    const mid = from.clone().lerp(to, .5);
+    const path = new THREE.CatmullRomCurve3([from, V(mid.x - d * .8, 5, .3), V(mid.x + d * .9, 5.9, -.4), V(mid.x + d * .6, 3.9, -.6), V(mid.x - d * .6, 4.3, .5), V(mid.x + d * .5, 6.1, .6), V(to.x - d * .3, 5.2, .3), to]);
+    const ahead = V();
+    let asked = false;
+    await tween(1500, (k, t) => {
+      path.getPointAt(Math.min(1, k), rocket.position); path.getPointAt(Math.min(1, k + .02), ahead);
+      if (k < .97) rocket.lookAt(ahead);
+      flame.scale.setScalar(.7 + Math.random() * .5);
+      const back = rocket.localToWorld(V(0, 0, -.6));
+      this.trail(back, '#ffe08a', '#ff3b2f', { n: 3, size: .3 });
+      if (Math.random() < .7) this.smoke.emit({ pos: back, vel: V(), color: '#b9b4a8', size: .5, life: 1, alpha: .45 });
+      if (!asked && t > .45) { asked = true; this.comicText('???', rocket.position.clone().add(V(0, .8, .4)), '#b7e04a', 2); }
+    }, t => (t < .6 ? t * .95 : .57 + .43 * ease.inQuad((t - .6) / .4)));
+    dispose(rocket);
+    this.explode(to, { scale: 1.5 });
+    this.debris(target.feet().setY(.4), 9);
+    onHit(0);
+    await tween(260, k => caster.arms.forEach(a => { a.pivot.rotation.x = -2.7 * (1 - k); }));
+    caster.squash(1);
+    caster.posing = false;
+  },
+
+  async grapple(caster, target, onHit) {
+    caster.posing = true;
+    const i = caster.arms.findIndex(a => a !== caster.punchArm()), arm = caster.arms[i];
+    const hook = hookMesh(), from = caster.hand(i);
+    hook.rotation.x = Math.PI; // garras pra cima
+    this.place(hook, from);
+    await tween(200, k => { arm.pivot.rotation.x = .8 * k; caster.squash(1 - .2 * k); }, ease.outQuad);
+    sfx('whoosh');
+    await tween(260, k => { hook.position.lerpVectors(from, caster.home.clone().setY(9.5), k); hook.rotation.y += .5; arm.pivot.rotation.x = lerp(.8, -2.9, k); caster.squash(.8 + .3 * k); this.trail(hook.position, '#ffffff', '#b7e04a', { n: 2 }); }, ease.outCubic);
+    sfx('clang');
+    caster.setRope(true);
+    let done = false;
+    await tween(1250, (k, t) => { // balança de um lado pro outro, se exibindo
+      const amp = Math.sin(t * Math.PI);
+      caster.swing.x = Math.sin(t * Math.PI * 4) * 1.15 * amp; caster.swing.y = amp * 1.7;
+      caster.body.rotation.z = -Math.sin(t * Math.PI * 4 + .5) * .45 * amp;
+      this.trail(caster.chest(), '#f2ffd0', '#b7e04a', { n: 1, size: .22 });
+      if (!done && t > .5) { done = true; sfx('shield'); onHit(0); }
+    }, ease.linear);
+    caster.swing.x = caster.swing.y = 0; caster.body.rotation.z = 0;
+    caster.setRope(false);
+    dispose(hook);
+    this.dust(caster.feet(), 16, .7);
+    caster.squash(.8);
+    await tween(240, k => { caster.squash(.8 + .2 * k); arm.pivot.rotation.x = -2.9 * (1 - k); }, ease.outBack);
+    caster.posing = false;
+  },
+
+  async gravBeam(caster, target, onHit) {
+    const d = dirOf(caster, target), green = '#b7e04a', purple = '#9a4dff';
+    this.darken(true, 400); this.tint('#14052e', .5, 400);
+    this.cinema(V(-d * .6, 3.4, 12.6), V(d * .2, 2.7, 0));
+    // canhão improvisado: antena parabólica, bobinas e muita confiança
+    const gun = this.place(new THREE.Group(), caster.home.clone().add(V(-d * .2, 4.3, -.5)));
+    const steel = std('#aeb8bd', { metalness: .9, roughness: .25, side: THREE.DoubleSide }), coil = lit(purple, 1.6);
+    gun.add(build([new THREE.SphereGeometry(1.35, 36, 14, 0, Math.PI * 2, 0, Math.PI * .36), steel, 0, 0, .95, -Math.PI / 2], [new THREE.CylinderGeometry(.28, .4, 1.9, 20), std('#3c4a1e', { metalness: .4 }), 0, 0, -.9, Math.PI / 2], [new THREE.CylinderGeometry(.05, .05, 1.1, 8), steel, 0, 0, .5, Math.PI / 2], [new THREE.SphereGeometry(.2, 18, 14), lit(green, 3), 0, 0, 1.1]));
+    const coils = [0, 1, 2, 3].map(i => { const c = new THREE.Mesh(new THREE.TorusGeometry(.52, .07, 8, 28), coil); c.position.z = -.35 - i * .36; gun.add(c); return c; });
+    gun.lookAt(target.chest());
+    sfx('engine');
+    await tween(450, k => gun.scale.setScalar(Math.max(.01, k)), ease.outBack);
+    const muzzle = () => gun.localToWorld(V(0, 0, 1.15));
+    const orb = this.place(glowSprite(green, 1, 2.2), muzzle());
+    sfx('charge');
+    await tween(1050, (k, t) => {
+      coils.forEach((c, i) => { c.scale.setScalar(1 + Math.max(0, Math.sin(t * 26 - i * 1.2)) * .35); });
+      gun.position.y = 4.3 + Math.sin(t * 70) * .04 * t; orb.position.copy(muzzle()); orb.scale.setScalar(.4 + k * 3.4 + Math.sin(t * 60) * .2);
+      for (let n = 0; n < 6; n++) { const off = V(rand(-1, 1), rand(-1, 1), rand(-1, 1)).normalize().multiplyScalar(rand(1.8, 4)); this.particles.emit({ pos: orb.position.clone().add(off), vel: off.multiplyScalar(-2.2), color: n % 2 ? green : purple, intensity: 2.4, size: rand(.08, .2), life: .42 }); }
+      this.shake(.1 + t * .3);
+    }, ease.inQuad);
+    // o raio: três camadas e anéis de gravidade correndo por dentro
+    const from = muzzle(), to = target.chest(), dir = to.clone().sub(from).normalize(), end = to.clone().addScaledVector(dir, 7), len = from.distanceTo(end);
+    const beam = this.place(new THREE.Group(), from);
+    beam.quaternion.setFromUnitVectors(V(0, 1, 0), dir);
+    const layers = [['#ffffff', .34, 1.6, .95], [green, .7, 1.1, .5], [purple, 1.15, .9, .32]].map(([c, r, k, o]) => {
+      const geo = new THREE.CylinderGeometry(r, r * .8, 1, 30, 1, true); geo.translate(0, .5, 0);
+      const l = new THREE.Mesh(geo, glow(c, k, { opacity: o })); beam.add(l); return l;
+    });
+    const rings = Array.from({ length: 7 }, (_, i) => { const r = new THREE.Mesh(new THREE.TorusGeometry(1.35, .07, 6, 34), glow(i % 2 ? green : purple, 1.7)); r.rotation.x = Math.PI / 2; beam.add(r); return r; });
+    sfx('bigExplosion'); sfx('thunder');
+    this.flash(green, .5); this.shake(1.5);
+    this.screenFilter('hue-rotate(70deg) saturate(1.7)', 260, 300);
+    this.comicText('GIGATENSCO!!!', V(0, 6.1, 1.5), green, 6);
+    target.posing = true;
+    const y0 = target.home.y;
+    let hit = false;
+    await tween(1500, (k, t) => {
+      const grow = Math.min(1, t * 9), fade = t > .86 ? (1 - t) / .14 : 1;
+      layers.forEach((l, i) => { const w = (1 + Math.sin(t * 80 + i * 2) * .14) * Math.max(.01, fade); l.scale.set(w, len * grow, w); });
+      rings.forEach((r, i) => { const q = (t * 3.2 + i / rings.length) % 1; r.position.y = q * len * grow; r.scale.setScalar((.7 + q * .7) * Math.max(.01, fade)); });
+      orb.scale.setScalar((3.6 + Math.sin(t * 70) * .5) * fade);
+      // gravidade no talo: o alvo flutua, gira e vira sanfona
+      target.root.position.y = y0 + Math.sin(t * Math.PI) * 1.2; target.root.rotation.y = target.facing + ease.inOut(t) * Math.PI * 6; target.squash(1 + Math.sin(t * 38) * .24);
+      target.arms.forEach(a => { a.pivot.rotation.x = -2.6; });
+      for (let n = 0; n < 5; n++) this.particles.emit({ pos: target.chest().add(V(rand(-.6, .6), rand(-.8, .8), rand(-.5, .5))), vel: dir.clone().multiplyScalar(rand(4, 11)).add(V(rand(-3, 3), rand(-1, 4), rand(-3, 3))), color: n % 2 ? green : '#ffffff', color2: purple, intensity: 2.3, size: rand(.12, .34), life: .5 });
+      this.shake(.55 * fade);
+      if (!hit && t > .62) { hit = true; this.explode(target.chest(), { scale: 1.9, colors: [green, purple], smoke: .3 }); onHit(0); }
+    }, ease.linear);
+    target.root.position.y = y0; target.root.rotation.y = target.facing; target.squash(1); target.posing = false;
+    dispose(beam); dispose(orb);
+    // o canhão não aguentou o tranco
+    sfx('clang'); this.sparks.burst(gun.position, 50, { speed: 9, colors: ['#ffffff', green], life: .6, gravity: 9 });
+    await tween(380, k => { gun.position.y = 4.3 - 4 * k; gun.rotation.z = k * 2.4; gun.scale.setScalar(Math.max(.01, 1 - k)); }, ease.inQuad);
+    dispose(gun);
+    this.cinema(null); this.tint(null, 0, 500); await this.darken(false, 400);
+  },
+
+  /* ---------------------------------------------------------------- Anderson */
+  async cordWhip(caster, target, onHit) {
+    const d = dirOf(caster, target), arm = caster.punchArm(), i = caster.arms.indexOf(arm);
+    caster.posing = true;
+    const cord = this.cord(), plug = this.place(makePlug(), caster.hand(i));
+    const shape = tip => {
+      const a = caster.hand(i), mid = a.clone().lerp(tip, .5);
+      return [a, a.clone().lerp(mid, .5).add(V(0, .35, 0)), mid.add(V(0, .5 + Math.sin(performance.now() / 60) * .12, 0)), tip];
+    };
+    caster.twistTo = -.6 * arm.s;
+    sfx('whoosh');
+    await tween(430, (k, t) => { // gira por cima da cabeça
+      arm.pivot.rotation.x = -2.9 * Math.min(1, t * 3);
+      const a = t * Math.PI * 5, h = caster.headPos();
+      plug.position.set(h.x + Math.cos(a) * 1.7 * d, h.y + 1 + Math.sin(a * 2) * .1, h.z + Math.sin(a) * 1.5);
+      cord.set(shape(plug.position));
+      this.trail(plug.position, '#fff3c4', '#ffb02e', { n: 1, size: .18 });
+    }, ease.linear);
+    const from = plug.position.clone(), to = target.headPos().add(V(-d * .35, 0, .2));
+    caster.twistTo = .6 * arm.s;
+    await tween(170, k => {
+      plug.position.lerpVectors(from, to, k); plug.position.y += Math.sin(k * Math.PI) * .9; plug.rotation.z = -d * k * 4;
+      arm.pivot.rotation.x = lerp(-2.9, -1.3, k);
+      cord.set(shape(plug.position));
+      this.trail(plug.position, '#ffffff', '#ffb02e', { n: 3, size: .26 });
+    }, ease.inQuad);
+    this.pow(to, '#ffb02e', { scale: 1, sound: 'punch', word: pick(['TLEC!', 'CHOQUE!', 'PLAFT!']) });
+    sfx('zap');
+    onHit(0);
+    caster.twistTo = 0;
+    await tween(330, k => { // o cabo recolhe sozinho
+      plug.position.lerpVectors(to, caster.hand(i), k); plug.position.y += Math.sin(k * Math.PI) * .7;
+      arm.pivot.rotation.x = -1.3 * (1 - k); cord.set(shape(plug.position));
+    }, ease.inOut);
+    cord.remove(); dispose(plug);
+    arm.pivot.rotation.x = 0;
+    caster.posing = false;
+  },
+
+  async psuBlast(caster, target, onHit) {
+    const d = dirOf(caster, target), i = caster.arms.indexOf(caster.punchArm()), arm = caster.arms[i];
+    caster.posing = true;
+    this.cinema(V(target.home.x * .35, 3, 10.4), V(target.home.x * .55, 1.7, 0));
+    const cord = this.cord(), plug = this.place(makePlug(1.5), caster.hand(i));
+    // 1. arremessa o cabo, que laça o inimigo
+    await tween(240, k => { arm.pivot.rotation.x = -2.7 * k; caster.twistTo = -.5 * arm.s; plug.position.copy(caster.hand(i)); }, ease.outQuad);
+    const from = caster.hand(i), c = target.home.clone();
+    const start = c.clone().add(V(-d * .75, .7, 0));
+    const droop = (a, b, sag) => { const m = a.clone().lerp(b, .5); m.y -= sag; return [a, a.clone().lerp(m, .5).add(V(0, -sag * .22, 0)), m, b.clone().lerp(m, .5).add(V(0, -sag * .22, 0)), b]; };
+    sfx('whoosh'); caster.twistTo = .5 * arm.s;
+    await tween(380, k => {
+      arm.pivot.rotation.x = lerp(-2.7, -1.3, k);
+      plug.position.lerpVectors(from, start, k); plug.position.y += Math.sin(k * Math.PI) * 1.5; plug.rotation.z = -d * k * 9;
+      cord.set(droop(caster.hand(i), plug.position, -.4 * Math.sin(k * Math.PI)));
+      this.trail(plug.position, '#fff3c4', '#ffb02e', { n: 2, size: .2 });
+    }, ease.linear);
+    const helix = (turns, n = 46) => Array.from({ length: n + 1 }, (_, j) => {
+      const q = j / n * turns, a = q * Math.PI * 2 + (d > 0 ? Math.PI : 0);
+      return c.clone().add(V(Math.cos(a) * .74, .55 + q * .36, Math.sin(a) * .62));
+    });
+    let wrap;
+    await tween(420, k => { wrap = helix(.1 + k * 2.9); plug.position.copy(wrap[wrap.length - 1]); cord.set([caster.hand(i), ...wrap]); }, ease.outQuad);
+    sfx('clang'); this.shake(.2);
+    // 2. a fonte cai do lado e o cabo vai sozinho até a tomada dela
+    const psu = makePSU(1.25), at = c.clone().add(V(d * .35, 0, 1.75));
+    psu.rotation.y = -d * .3;
+    await this.drop(psu, at, { height: 8, ms: 360, shadow: 1.2, spin: 2 });
+    sfx('slam'); this.dust(at, 18, .7);
+    const socket = () => psu.localToWorld(psu.userData.socket.clone()), p1 = plug.position.clone(), chestWrap = wrap;
+    const link = end => cord.set([caster.hand(i), ...chestWrap, chestWrap.at(-1).clone().lerp(end, .5).add(V(0, .3, .35)), end]);
+    await tween(230, k => { plug.position.lerpVectors(p1, socket(), k); plug.rotation.z *= 1 - k; link(plug.position); }, ease.inQuad);
+    sfx('click'); sfx('engine');
+    this.comicText('220V!', at.clone().add(V(0, 2.3, .4)), '#ffd23a', 2.2);
+    // 3. ventoinha no talo, faíscas no cabo, carcaça estufando
+    target.posing = true;
+    let nextZap = 0;
+    const path = [...chestWrap].reverse();
+    await tween(1050, (k, t) => {
+      psu.userData.fan.rotation.z += .15 + t * .9;
+      psu.userData.led.color.copy(hdr(t < .35 ? '#7dff5a' : Math.sin(t * 70) > 0 ? '#ff2a1a' : '#ffb02e', 3));
+      psu.scale.set(1.25 * (1 + t * t * .3 + Math.sin(t * 60) * .03 * t), 1.25 * (1 + t * t * .16), 1.25 * (1 + t * t * .3));
+      psu.position.x = at.x + Math.sin(t * 90) * .05 * t; psu.rotation.z = Math.sin(t * 70) * .05 * t;
+      target.root.position.x = target.home.x + Math.sin(t * 120) * .05; target.arms.forEach(a => { a.pivot.rotation.x = -.5 - Math.random() * .5; });
+      link(socket()); plug.position.copy(socket());
+      for (let n = 0; n < 3; n++) this.trail(path[Math.floor(((t * 5 + n / 3) % 1) * (path.length - 1))], '#ffffff', '#ffd23a', { n: 1, size: .24, spread: .05 });
+      if (Math.random() < .25 + t * .5) this.smoke.emit({ pos: psu.position.clone().add(V(rand(-.4, .4), 1, 0)), vel: V(0, 1.6, 0), color: '#3a3634', size: .5, life: .9, alpha: .5 });
+      if (t > nextZap) { nextZap = t + .2; sfx('zap'); this.sparks.burst(target.chest(), 12, { speed: 7, colors: ['#ffffff', '#ffd23a'], life: .35, gravity: 6 }); }
+      this.shake(.06 + t * .22);
+    }, ease.linear);
+    target.root.position.copy(target.home); target.arms.forEach(a => { a.pivot.rotation.x = 0; }); target.posing = false;
+    const boom = psu.position.clone().add(V(0, .6, 0));
+    cord.remove(); dispose(plug); dispose(psu);
+    // 4. cabum: pedaços de placa, parafuso e capacitor pra todo lado
+    this.explode(boom.lerp(target.chest(), .35), { scale: 1.55, colors: ['#ffd23a', '#ff6a1a'] });
+    sfx('thunder');
+    this.debris(target.feet().setY(.6), 10, { speed: 8, size: .24, material: std('#2a2d33', { metalness: .8, roughness: .35 }) });
+    this.debris(target.feet().setY(.6), 7, { speed: 9, size: .14, material: std('#1f8a4c', { roughness: .5 }) });
+    this.comicText(pick(['CABUUUM!', 'QUEIMOU A FONTE!', 'PERDEU A GARANTIA!']), target.headPos().add(V(0, 1.5, .5)), '#ff6a1a', 3.2);
+    onHit(0);
+    caster.twistTo = 0;
+    await tween(300, k => { arm.pivot.rotation.x = -1.3 * (1 - k); });
+    caster.posing = false;
+    await wait(260);
+    this.cinema(null);
+  },
+
+  async atomicBomb(caster, target, onHit) {
+    const d = dirOf(caster, target), c = target.home.clone(), lime = '#7dff5a';
+    await caster.castEnd(); // desce da pose de carga do supremo
+    caster.posing = true;
+    this.darken(true, 400);
+    this.cinema(caster.home.clone().add(V(d * 1.6, 2.6, 8.6)), caster.home.clone().add(V(0, 2.9, 0)));
+    // 1. bombado: cada pulso deixa os braços maiores
+    for (let n = 1; n <= 3; n++) {
+      sfx('boing'); if (n === 3) sfx('rage');
+      const a = 1 + (n - 1) * .3, b = 1 + n * .3;
+      await tween(230, k => {
+        const s = lerp(a, b, k);
+        caster.arms.forEach(arm => { arm.pivot.scale.set(s, 1 + (s - 1) * .25, s); arm.pivot.rotation.x = -.4 - .25 * Math.sin(k * Math.PI); });
+        caster.squash(1 - .07 * Math.sin(k * Math.PI));
+      }, ease.outBack);
+      this.particles.burst(caster.chest(), 16, { speed: 4, colors: [lime, '#ffffff'], size: .14, life: .5 });
+      await wait(60);
+    }
+    this.comicText('BOMBADO!', caster.headPos().add(V(d * 2.4, .4, .4)), lime, 2.4);
+    // 2. levanta a bomba
+    const bomb = makeNuke();
+    const over = () => caster.headPos().add(V(0, 1.75, 0));
+    this.place(bomb, over()); bomb.rotation.z = -d * Math.PI / 2;
+    sfx('siren');
+    await tween(520, k => { bomb.scale.setScalar(Math.max(.01, k)); bomb.position.copy(over()); caster.arms.forEach(a => { a.pivot.rotation.x = lerp(-.4, -3, Math.min(1, k)); }); caster.squash(1 - .1 * Math.sin(Math.min(1, k) * Math.PI)); }, ease.outBack);
+    await tween(520, (k, t) => { bomb.position.copy(over()).add(V(Math.sin(t * 60) * .03, 0, 0)); bomb.userData.lamp.color.copy(hdr(Math.sin(t * 40) > 0 ? '#ff2a1a' : '#3a0805', 3)); }, ease.linear);
+    // 3. arremesso
+    this.cinema(V(c.x * .25, 4.6, 14.5), V(c.x * .5, 3.6, 0));
+    const from = bomb.position.clone(), to = c.clone().setY(.9), prev = from.clone();
+    await tween(140, k => { caster.squash(1 - .22 * k); bomb.position.copy(from).y -= .4 * k; }, ease.outQuad);
+    sfx('whoosh'); sfx('incoming');
+    tween(220, k => { caster.squash(.78 + .22 * k); caster.arms.forEach(a => { a.pivot.rotation.x = lerp(-3, -1, k); }); }, ease.outBack);
+    const arc = new THREE.QuadraticBezierCurve3(from, V(lerp(from.x, to.x, .55), 10.5, 0), to);
+    await tween(1050, k => {
+      prev.copy(bomb.position); arc.getPoint(Math.min(1, k), bomb.position);
+      const v = bomb.position.clone().sub(prev);
+      if (v.lengthSq() > 1e-6) bomb.quaternion.slerp(new THREE.Quaternion().setFromUnitVectors(V(0, -1, 0), v.normalize()), .3);
+      this.smoke.emit({ pos: bomb.position.clone(), vel: V(), color: '#c9c4b8', size: .5, life: .9, alpha: .4 });
+    }, t => (t < .5 ? .5 * ease.outQuad(t * 2) : .5 + .5 * ease.inQuad(t * 2 - 1)));
+    dispose(bomb);
+    // 4. clarão e cogumelo
+    sfx('bigExplosion'); sfx('thunder'); sfx('rumble');
+    this.flash('#fffbe0', .75, 700); this.shake(1.6);
+    this.explode(to, { scale: 2, colors: ['#ffd27a', '#ff6a1a'], smoke: .4 });
+    this.comicText('BOMBADA ATÔMICA!!!', V(0, 7.4, 2), '#ffd23a', 6);
+    onHit(0);
+    for (let i = 0; i < 3; i++) this.shockwave(c.clone().setY(.15), ['#ffffff', '#ffb02e', lime][i], 9 + i * 5, 900 + i * 300);
+    const cloud = makeMushroom(); this.place(cloud, c.clone().add(V(0, 0, -1.6)));
+    await tween(2300, (k, t) => {
+      cloud.userData.grow(t);
+      for (let n = 0; n < 2; n++) { const a = rand(0, 6.28), r = 1 + t * 7; this.smoke.emit({ pos: c.clone().add(V(Math.cos(a) * r, .25, Math.sin(a) * r * .6)), vel: V(Math.cos(a) * 3, .5, Math.sin(a) * 2), color: '#8a7460', size: 1, life: .9, alpha: .35 }); }
+      if (Math.random() < .5) this.particles.emit({ pos: c.clone().add(V(rand(-3, 3), rand(0, 5), rand(-1, 1.5))), vel: V(0, rand(.4, 1.4), 0), color: lime, intensity: 2, size: rand(.06, .16), life: 1 });
+      this.shake(.7 * (1 - t));
+    }, ease.linear);
+    dispose(cloud);
+    // 5. murcha
+    sfx('boing');
+    await tween(380, k => { caster.arms.forEach(a => { const s = lerp(1.9, 1, k); a.pivot.scale.set(s, 1 + (s - 1) * .25, s); a.pivot.rotation.x = -1 * (1 - k); }); }, ease.outCubic);
+    caster.arms.forEach(a => { a.pivot.scale.setScalar(1); a.pivot.rotation.x = 0; });
+    caster.squash(1);
+    caster.posing = false;
+    this.cinema(null); await this.darken(false, 400);
   },
 };
 

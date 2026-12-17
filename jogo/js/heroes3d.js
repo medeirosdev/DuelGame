@@ -6,7 +6,8 @@
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { V, rand, hdr, glowSprite, canvasTexture } from './util.js';
+import { V, rand, hdr, ease, tween, glowSprite, canvasTexture, dispose } from './util.js';
+import { sfx } from './sfx.js';
 
 const R = .52; // raio da cabeça (o mesmo de fighter.js)
 const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: .6, ...o });
@@ -453,8 +454,135 @@ export const HeroParts = {
     this.bulb = glowSprite('#ff7a3d', .4, 2.2); this.bulb.position.set(.25, .88, 0); head.add(this.bulb);
   },
 
+  /* -------------------------------------------------------------- corpo: minhoca (Sargento Tussy) */
+  buildWorm() {
+    const { add, mats: m, body } = this;
+    const skin = m.skin;
+    skin.roughness = .38; // minhoca é úmida
+    const band = std('#e0b878', { roughness: .4 }), ridge = std('#74883a', { roughness: .5 });
+    this.flashMats.push(band, ridge);
+    // anéis empilhados: cada um num grupo próprio, para o corpo ondular
+    this.segs = [];
+    for (let i = 0; i < 9; i++) {
+      const g = new THREE.Group();
+      g.position.y = .26 + i * .185;
+      body.add(g);
+      const r = .43 - i * .012, mat = i === 4 || i === 5 ? band : skin; // a faixa clara das minhocas de terra
+      add(new THREE.SphereGeometry(r, 28, 18), mat, 0, 0, 0, g).scale.y = .5;
+      add(new THREE.TorusGeometry(r * .93, .045, 8, 30), mat === band ? band : ridge, 0, -.09, 0, g).rotation.x = Math.PI / 2;
+      this.segs.push(g);
+    }
+    // rabo esparramado no chão
+    for (let i = 0; i < 7; i++) {
+      const a = 2.5 + i * .42, rr = .5 + i * .07;
+      add(new THREE.SphereGeometry(.31 - i * .035, 18, 12), i % 2 ? ridge : skin, Math.cos(a) * rr, .2 - i * .012, -Math.sin(a) * rr * .8);
+    }
+    this.core = new THREE.Object3D(); this.core.position.set(0, 1.25, .45); body.add(this.core);
+
+    // faixa de sargento com medalhas de tampinha
+    const chest = this.segs[6];
+    const sash = add(new THREE.TorusGeometry(.43, .055, 8, 36), std('#7a2a20', { roughness: .9 }), 0, -.12, 0, chest); sash.rotation.set(Math.PI / 2, .5, 0);
+    ['#ffd23a', '#cfd6da', '#ff7a3d'].forEach((c, i) => {
+      const cap = add(new THREE.CylinderGeometry(.085, .085, .04, 12), std(c, { metalness: .85, roughness: .3 }), -.2 + i * .17, -.06 - i * .07, .4 - Math.abs(i - 1) * .05, chest);
+      cap.rotation.x = Math.PI / 2;
+    });
+
+    const head = this.head = new THREE.Group(); head.position.set(0, 2.1, .04); body.add(head);
+    add(new THREE.SphereGeometry(.5, 36, 26), skin, 0, 0, 0, head).scale.set(1, .98, .95);
+    const snout = add(new THREE.SphereGeometry(.3, 24, 18), skin, 0, -.1, .34, head); snout.scale.set(1.15, .8, .8);
+    // olhos de tamanhos diferentes, cada um olhando pra um lado
+    const ink = std('#120d08', { roughness: .15 }), white = std('#fffdf2', { roughness: .2 });
+    for (const [x, y, r, px, py] of [[-.2, .17, .2, .05, -.03], [.2, .13, .135, .035, .03]]) {
+      add(new THREE.SphereGeometry(r, 24, 18), white, x, y, .38, head);
+      add(new THREE.SphereGeometry(r * .42, 16, 12), ink, x + px, y + py, .38 + r * .74, head);
+      const brow = add(new THREE.CapsuleGeometry(.04, r * 1.5, 4, 10), m.hair, x, y + r + .04, .46, head);
+      brow.rotation.z = Math.PI / 2 + (x < 0 ? -.32 : .4);
+    }
+    // bigodão, sorriso faltando dente e uma cicatriz
+    this.stache = new THREE.Group(); this.stache.position.set(0, -.1, .6); head.add(this.stache);
+    for (const s of [-1, 1]) for (let i = 0; i < 4; i++) add(new THREE.SphereGeometry(.1 - i * .018, 12, 10), m.hair, s * (.07 + i * .095), -.015 - Math.sin(i * .9) * .05 + i * .035, -i * .035, this.stache);
+    add(new THREE.SphereGeometry(.15, 18, 12), std('#4a1420'), 0, -.25, .47, head).scale.set(1.25, .55, .6);
+    for (const x of [-.1, .07]) add(new THREE.BoxGeometry(.07, .075, .03), white, x, -.215, .565, head);
+    const scar = std('#d98a78');
+    add(new THREE.CapsuleGeometry(.014, .2, 4, 6), scar, .38, -.04, .3, head).rotation.z = .5;
+
+    // capacete: um escorredor de macarrão com estrela
+    const tin = std('#c3cbd0', { metalness: .9, roughness: .25, side: THREE.DoubleSide });
+    const helmet = this.helmet = new THREE.Group(); helmet.position.set(0, .24, -.04); helmet.rotation.set(-.16, 0, .1); head.add(helmet);
+    add(new THREE.SphereGeometry(.53, 34, 16, 0, Math.PI * 2, 0, Math.PI * .48), tin, 0, 0, 0, helmet);
+    add(new THREE.TorusGeometry(.53, .035, 8, 40), tin, 0, .03, 0, helmet).rotation.x = Math.PI / 2;
+    for (const s of [-1, 1]) add(new THREE.TorusGeometry(.11, .025, 8, 16), tin, s * .6, .04, 0, helmet).rotation.x = Math.PI / 2;
+    for (let r = 0; r < 3; r++) for (let i = 0; i < 12 - r * 3; i++) {
+      const a = i / (12 - r * 3) * Math.PI * 2 + r * .3, th = 1.2 - r * .36;
+      const hole = add(new THREE.SphereGeometry(.03, 8, 6), ink, Math.cos(a) * Math.sin(th) * .525, Math.cos(th) * .525, Math.sin(a) * Math.sin(th) * .525, helmet); hole.castShadow = false;
+    }
+    const star = new THREE.Shape();
+    for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5 + Math.PI / 2, rr = i % 2 ? .055 : .13; star[i ? 'lineTo' : 'moveTo'](Math.cos(a) * rr, Math.sin(a) * rr); }
+    const badge = add(new THREE.ExtrudeGeometry(star, { depth: .03, bevelEnabled: false }), lit('#ff3b2f', .6), 0, .28, .46, helmet); badge.rotation.x = -.55;
+
+    // bracinhos de macarrão: luva de boxe gigante num, gancho no outro
+    const main = this.side === 0 ? 1 : 0;
+    this.arms = [-1, 1].map((s, i) => {
+      const pivot = new THREE.Group(); pivot.position.set(s * .4, 1.5, .06); body.add(pivot);
+      add(new THREE.CapsuleGeometry(.065, .4, 6, 12), skin, 0, -.25, 0, pivot);
+      const fist = new THREE.Group(); fist.position.set(0, -.6, .04); pivot.add(fist);
+      if (i === main) {
+        const g = this.glove = boxingGlove(); g.scale.setScalar(.62); fist.add(g);
+      } else {
+        add(new THREE.SphereGeometry(.09, 12, 10), skin, 0, 0, 0, fist);
+        const hook = hookMesh(); hook.scale.setScalar(.42); hook.position.y = -.2; fist.add(hook);
+        for (let k = 0; k < 3; k++) add(new THREE.TorusGeometry(.12, .022, 6, 18), std('#c9a46a', { roughness: 1 }), 0, .1 + k * .045, 0, fist).rotation.x = Math.PI / 2;
+      }
+      return { pivot, fist, s };
+    });
+    this.swing = { x: 0, y: 0 }; // deslocamento do gancho (ver grapple e swingAway)
+  },
+
+  /* Corda do gancho, presa lá em cima, enquanto ele balança. */
+  setRope(on) {
+    if (on === !!this.rope) return;
+    if (!on) { dispose(this.rope); this.rope = null; return; }
+    this.rope = new THREE.Group();
+    const line = new THREE.Mesh(new THREE.CylinderGeometry(.03, .03, 1, 8), std('#c9a46a', { roughness: 1 }));
+    line.geometry.translate(0, .5, 0);
+    this.rope.add(line);
+    this.root.add(this.rope);
+  },
+
+  /* Desvio: o golpe passa por baixo e ele volta balançando. */
+  async swingAway() {
+    if (!this.swing || this.swinging) return;
+    this.swinging = true;
+    sfx('whoosh');
+    this.setRope(true);
+    await tween(760, (k, t) => {
+      this.swing.x = Math.sin(t * Math.PI * 2) * 1.5;
+      this.swing.y = Math.sin(t * Math.PI) * 2.7;
+    }, ease.linear);
+    this.swing.x = this.swing.y = 0;
+    this.setRope(false);
+    this.swinging = false;
+  },
+
   /* Detalhes vivos de cada um, a cada quadro. */
   updateHero(t, p, dt) {
+    if (this.segs) {
+      const run = Math.min(1, (this.speed || 0) / 5);
+      const wave = i => Math.sin(p * 2.6 - i * .55) * (.018 + i * .011) * (1 + run * 1.5);
+      this.segs.forEach((g, i) => { g.position.x = wave(i); g.position.z = Math.cos(p * 1.9 - i * .5) * .012 * i; g.scale.setScalar(1 + Math.sin(p * 3.4 - i * .8) * .025); });
+      this.head.position.x = wave(9.5);
+      this.arms.forEach(a => { a.pivot.position.x = a.s * .4 + wave(7); });
+      this.helmet.rotation.z = .1 - this.recoil.x * .5 + Math.sin(p * 2.6) * .03;
+      this.stache.rotation.z = Math.sin(p * 5) * .05;
+      this.body.position.x = this.swing.x;
+      this.body.position.y += this.swing.y;
+      if (this.rope) {
+        this.rope.position.set(this.swing.x, this.swing.y + 2.4, 0);
+        const up = V(-this.swing.x, 9 - this.swing.y, 0);
+        this.rope.scale.y = up.length();
+        this.rope.quaternion.setFromUnitVectors(V(0, 1, 0), up.normalize());
+      }
+    }
     if (this.jets) for (const j of this.jets) j.scale.setScalar(.36 + Math.min(1, (this.speed || 0) / 6) * .7 + Math.sin(t * 40) * .05);
     if (this.hatGear) this.hatGear.rotation.z -= dt * 1.4;
     if (this.clockHalo) { this.clockHalo.userData.hands[0].rotation.z = -t * .5; this.clockHalo.userData.hands[1].rotation.z = -t * 3; }
@@ -483,6 +611,30 @@ export function yarnBall(r, color) {
     loop.rotation.set(i * .7, i * 1.1, i * .35);
     g.add(loop);
   }
+  g.traverse(o => { o.castShadow = true; });
+  return g;
+}
+
+export function boxingGlove() {
+  const g = new THREE.Group();
+  const red = std('#e0281e', { roughness: .28 }), white = std('#f7f3ea', { roughness: .7 });
+  const put = (geo, mat, x, y, z, sc) => { const q = new THREE.Mesh(geo, mat); q.position.set(x, y, z); if (sc) q.scale.set(...sc); q.castShadow = true; g.add(q); return q; };
+  put(new THREE.SphereGeometry(.42, 28, 20), red, 0, -.18, .04, [1, 1.05, 1.05]);
+  put(new THREE.SphereGeometry(.2, 18, 14), red, .3, -.04, .22, [.85, 1.25, .9]);
+  put(new THREE.CylinderGeometry(.27, .3, .3, 24), white, 0, .28, 0);
+  put(new THREE.TorusGeometry(.29, .035, 8, 26), red, 0, .42, 0).rotation.x = Math.PI / 2;
+  return g;
+}
+
+export function hookMesh() {
+  const g = new THREE.Group(), steel = std('#cfd6da', { metalness: .95, roughness: .2 });
+  for (let i = 0; i < 3; i++) {
+    const claw = new THREE.Group(); claw.rotation.y = i * Math.PI * 2 / 3;
+    const arc = new THREE.Mesh(new THREE.TorusGeometry(.26, .05, 8, 18, Math.PI * .95), steel); arc.position.set(.26, 0, 0); arc.rotation.z = Math.PI;
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(.08, .2, 8), steel); tip.position.set(.52, .08, 0);
+    claw.add(arc, tip); g.add(claw);
+  }
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(.05, .05, .7, 10), steel); shaft.position.y = .2; g.add(shaft);
   g.traverse(o => { o.castShadow = true; });
   return g;
 }

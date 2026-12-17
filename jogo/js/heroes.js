@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Os Inéditos: 10 personagens originais, sem foto. O retrato da carta é uma
+   Os Inéditos: 11 personagens originais, sem foto. O retrato da carta é uma
    "foto" do próprio boneco 3D (ver Arena.portrait) e o rosto é desenhado por
    código a partir de look.face (ver heroes3d.js). Os golpes ficam em powers.js.
 
@@ -9,6 +9,8 @@
    rewind         cura que volta para a maior vida dos últimos 3 turnos
    cleanse        limpa veneno, fogo, contagem e enfraquecimento de quem usa
    kind 'buff'    { atk, max }      aumenta o ATK, acumula até `max`
+   evade          (kind 'shield') desvia por completo do próximo ataque
+   effect banish  { energy }        expulsa o alvo: troca forçada e perde energia
    mods.extraTurn   chance de agir duas vezes no turno
    mods.pickpocket  chance de roubar 1✦ a cada golpe que acerta
    mods.revenge     dano no adversário ao cair (nunca derruba sozinho)
@@ -271,6 +273,28 @@ export const HEROES = [
         desc: 'Engole a luz da arena inteira e devolve tudo numa supernova. 35% de chance de atordoar.' },
     ],
   }),
+  hero({
+    id: 'tussy',
+    name: 'Sargento Tussy',
+    title: 'Minhoca de Guerra',
+    element: 'terra',
+    colors: { primary: '#3c4a1e', secondary: '#b7e04a', accent: '#ff3b2f' },
+    look: { worm: true, skin: '#93a94e', hair: '#5c4630' },
+    hp: 120, atk: 16, def: 8,
+    passive: { name: 'Cortou, Virou Duas', desc: 'Passiva: minhoca não morre de primeira. Sobrevive uma vez a um golpe fatal com 1 de vida.', mods: { extraLife: true } },
+    abilities: [
+      { id: 'luvada', name: 'Luvada do Sargento', cost: 0, kind: 'attack', power: 12.5, vfx: 'wormPunch',
+        desc: 'Se enrola feito mola e solta um gancho de direita com uma luva de boxe maior que ele. Recupera +1 de energia.' },
+      { id: 'missel', name: 'Míssel Teleguiado (Mais ou Menos)', cost: 3, kind: 'attack', power: 22, vfx: 'wormMissile',
+        effect: { type: 'burn', chance: 1, turns: 2, dmg: 6 },
+        desc: 'Sobe, se perde, dá uma volta, lembra do alvo e explode nele. Queima por 2 turnos.' },
+      { id: 'gancho', name: 'Gancho Tático', cost: 4, kind: 'shield', power: 0, evade: true, vfx: 'grapple',
+        desc: 'Fica pendurado no gancho e desvia por completo do próximo ataque, com efeito e tudo.' },
+      { id: 'gigatensco', name: 'Super Raio Gravitacional Gigatensco do Caralho Absurdo', cost: 8, kind: 'attack', power: 46, vfx: 'gravBeam', ult: true,
+        effect: { type: 'banish', energy: 4 },
+        desc: 'O nome já explica. Tira 4✦ e arremessa o adversário de volta pro banco: entra outro no lugar, sorteado. Se não sobrou ninguém, ele perde a vez.' },
+    ],
+  }),
 ];
 
 /* Combos dos Inéditos. `steps` diz quem faz qual golpe e com quantos acertos:
@@ -306,4 +330,10 @@ export const HERO_COMBOS = [
   { id: 'ponto-carne', pair: ['chef', 'tique'], name: 'No Ponto Certo', power: 17, hits: 3,
     steps: [['chef', 'hotSauce', 1], ['tique', 'clockHands', 2]], effect: { type: 'burn', chance: 1, turns: 3, dmg: 8 },
     desc: 'Cozinha por exatos três segundos, cronometrados. Queima por 3 turnos.' },
+  { id: 'artilharia', pair: ['tussy', 'alexlei'], name: 'Artilharia de Fundo de Quintal', power: 12, hits: 4,
+    steps: [['tussy', 'wormMissile', 1], ['alexlei', 'missileTurret', 3]], effect: { type: 'burn', chance: 1, turns: 3, dmg: 7 },
+    desc: 'O míssel do Tussy e a torreta do Alex ao mesmo tempo, sem ninguém calcular a mira. Queima por 3 turnos.' },
+  { id: 'operacao-quintal', pair: ['tussy', 'capi'], name: 'Operação Quintal', power: 13, hits: 4,
+    steps: [['capi', 'oranges', 3], ['tussy', 'wormPunch', 1]], effect: { type: 'stun', chance: .45 },
+    desc: 'O Capitão cobre com laranjas e o Sargento chega de luva. 45% de chance de atordoar.' },
 ];

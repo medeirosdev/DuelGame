@@ -550,6 +550,7 @@ function statusHTML(u) {
   if (u.stun) st.push('<span class="status stun">💫 Atordoado</span>');
   if (u.burn) st.push(`<span class="status burn">🔥 ${u.burn}</span>`);
   if (u.shield) st.push('<span class="status shield">🛡 Escudo</span>');
+  if (u.evade) st.push('<span class="status shield" title="Desvia por completo do próximo ataque">🪝 Gancho</span>');
   if (u.cauterized) st.push(`<span class="status burn">🚫🩹 ${u.cauterized}</span>`);
   if (u.shrunk) st.push(`<span class="status burn">🤏 Miguelado ×${u.shrunk}</span>`);
   const boost = u.atk - u.char.atk - (u.mods.atk || 0);
@@ -794,7 +795,7 @@ function makeUnit(c, items = []) {
     char: c, items, mods, hp, maxHp: hp, atk: c.atk + (mods.atk || 0), def: c.def + (mods.def || 0),
     stun: 0, burn: 0, burnDmg: 0, shield: 0, cauterized: 0, swapPenalty: 0, firstStrike: !!mods.firstStrike, lifeUsed: false,
     size: 1, shrunk: 0, grown: 0, buffs: 0,
-    rage: 0, poison: null, doom: null, history: [],
+    evade: 0, rage: 0, poison: null, doom: null, history: [],
   };
 }
 
@@ -836,6 +837,41 @@ function spendRage(side, u) {
   if (u.rage < 100) return;
   u.rage = 0;
   arena.fighters[side]?.setFury(false);
+}
+
+/* Gancho Tático: o ataque inteiro passa no vazio. */
+function swingPast(side, u) {
+  arena.fighters[side]?.swingAway?.();
+  arena.popText(side, 'Desviou no gancho! 🪝', 'super');
+  log(`<b>${u.char.name}</b> se pendurou no gancho e desviou do ataque!`);
+}
+
+/* Raio Gigatensco: tira energia e expulsa o alvo de campo. O substituto é
+   sorteado com o rng da luta (no X1 online as duas telas sorteiam o mesmo). */
+async function banish(side, u, fx, run) {
+  const p = game.players[side];
+  const lost = Math.min(p.energy, fx.energy);
+  p.energy -= lost;
+  if (lost) {
+    arena.popText(side, `−${lost}✦`, 'warn');
+    log(`<b>${u.char.name}</b> perdeu ${lost}✦ de energia.`);
+  }
+  renderHUD();
+  if (p.hand.length) {
+    const id = p.hand[Math.floor(rng() * p.hand.length)];
+    banner('Fora daqui!', `${u.char.name} foi arremessado pro banco`);
+    await wait(600); check(run);
+    await swapUnit(side, id, null, run, true);
+  } else if (u.mods.stunImmune) {
+    arena.popText(side, 'Imune! 🧬', 'info');
+  } else if (!u.char.boss || rng() < .5) {
+    u.stun = 1;
+    arena.fighters[side]?.setStunned(true);
+    sfx('stun');
+    arena.popText(side, 'Sem reserva: perde a vez!', 'warn');
+    log(`<b>${u.char.name}</b> não tem quem entre no lugar e vai perder a vez.`);
+    renderHUD();
+  }
 }
 
 /* Ação extra no mesmo turno (Sem Freio, Hora Extra, Cronômetro). */
@@ -921,8 +957,10 @@ function hurtUnit(side, unit, amount) {
   if (amount >= unit.hp && unit.mods.extraLife && !unit.lifeUsed) {
     unit.lifeUsed = true;
     dmg = unit.hp - 1;
-    arena.popText(side, 'Sete vidas! 🐈', 'super');
-    log(`O <b>Gato de Sete Vidas</b> salvou <b>${unit.char.name}</b>!`);
+    // pode vir do item ou da passiva (Vovó Nita, Sargento Tussy)
+    const cat = unit.items.includes('gato');
+    arena.popText(side, cat ? 'Sete vidas! 🐈' : 'Não foi dessa vez!', 'super');
+    log(`<b>${cat ? 'Gato de Sete Vidas' : unit.char.passive.name}</b> salvou <b>${unit.char.name}</b>!`);
   }
   unit.hp -= dmg;
   gainRage(side, unit, dmg);
@@ -1178,6 +1216,7 @@ async function upkeep(side, u, f, run) {
     f?.setShield(false);
     log(`O escudo de <b>${u.char.name}</b> se desfez.`);
   }
+  if (u.evade && --u.evade === 0) log(`<b>${u.char.name}</b> soltou o gancho.`);
   const cauterized = u.cauterized > 0;
   if (cauterized) u.cauterized--;
   if (u.mods.regen && u.hp < u.maxHp && !cauterized) {
@@ -1268,16 +1307,16 @@ async function upkeep(side, u, f, run) {
 
 /* Troca de carta: o atual volta pro banco com a vida que tem (sem status)
    e o escolhido entra com a penalidade no próximo golpe. Gasta o turno. */
-async function swapUnit(side, id, cardEl, run) {
+async function swapUnit(side, id, cardEl, run, forced = false) {
   const p = game.players[side];
   const old = p.unit;
   const next = byId(id);
-  Object.assign(old, { stun: 0, burn: 0, burnDmg: 0, shield: 0, cauterized: 0, swapPenalty: 0, weakened: 0, printer: null, poison: null, doom: null });
+  Object.assign(old, { stun: 0, burn: 0, burnDmg: 0, shield: 0, cauterized: 0, swapPenalty: 0, weakened: 0, printer: null, poison: null, doom: null, evade: 0 });
   arena.removePrinter(side);
   p.benched[old.char.id] = old;
   p.hand.push(old.char.id);
   p.unit = null;
-  log(`<b>${p.name}</b> trocou <b>${old.char.name}</b> por <b>${next.name}</b>.`);
+  log(forced ? `<b>${old.char.name}</b> foi expulso e <b>${next.name}</b> teve que entrar.` : `<b>${p.name}</b> trocou <b>${old.char.name}</b> por <b>${next.name}</b>.`);
   sfx('whoosh');
   renderHUD();
   await arena.recall(side); check(run);
@@ -1310,6 +1349,7 @@ async function actGamble(side, a, run) {
     hit = true;
     if (outcome === 'kill' || outcome === 'big') {
       if (target.hp <= 0) return;
+      if (target.evade) { target.evade = 0; swingPast(targetSide, target); renderHUD(); return; }
       const big = damage(u, target, { ...a, power: a.bigPower }, { shielded: target.shield > 0 });
       // chefes não caem de uma vez: o hit kill vira dano dobrado
       const amount = outcome === 'kill' ? (target.char.boss ? big.dmg * 2 : target.hp) : big.dmg;
@@ -1358,7 +1398,8 @@ async function act(side, a, run) {
     await wait(900); check(run);
   }
   const target = game.players[targetSide].unit;
-  const shielded = a.kind === 'attack' && target.shield > 0;
+  const evaded = a.kind === 'attack' && targetSide !== side && target.evade > 0;
+  const shielded = a.kind === 'attack' && target.shield > 0 && !evaded;
   game.finalBlow = null;
   const hits = a.hits || 1;
   let landed = false;
@@ -1372,6 +1413,9 @@ async function act(side, a, run) {
       if (a.cleanse) cleanse(side, u);
       const amount = healUnit(side, u, want);
       log(`<b>${u.char.name}</b> recuperou ${amount} de vida.`);
+    } else if (a.kind === 'shield' && a.evade) {
+      u.evade = 2;
+      arena.popText(side, 'Gancho pronto! 🪝', 'info');
     } else if (a.kind === 'shield') {
       u.shield = 2;
       arena.popText(side, 'Escudo!', 'info');
@@ -1383,6 +1427,10 @@ async function act(side, a, run) {
       log(`<b>${u.char.name}</b> ganhou +${a.atk} de ATK.`);
     } else {
       if (target.hp <= 0) return;
+      if (evaded) {
+        if (i === 0) swingPast(targetSide, target);
+        return;
+      }
       const r = damage(u, target, a, { shielded });
       if (r.dodged) {
         sfx('whoosh');
@@ -1426,6 +1474,7 @@ async function act(side, a, run) {
     renderHUD();
   });
   check(run);
+  if (evaded) target.evade = 0;
   if (a.kind === 'attack') { u.firstStrike = false; u.swapPenalty = 0; u.weakened = 0; spendRage(side, u); }
   // golpes que também cuidam de quem usou (John Doe)
   if (u.hp > 0 && a.selfHeal) {
@@ -1516,7 +1565,7 @@ async function act(side, a, run) {
     }
   }
   // máquina de dinheiro: liga mesmo se o golpe for esquivado
-  if (a.effect?.type === 'printer' && target.hp > 0 && targetSide !== side) {
+  if (a.effect?.type === 'printer' && target.hp > 0 && targetSide !== side && !evaded) {
     const fx = a.effect;
     target.printer = { turns: fx.turns, dmg: fx.dmg, atk: fx.atk };
     arena.addPrinter(targetSide);
@@ -1542,6 +1591,8 @@ async function act(side, a, run) {
   }
   renderHUD();
   await wait(650); check(run);
+  // por último, porque quem está em campo muda
+  if (landed && target.hp > 0 && targetSide !== side && a.effect?.type === 'banish') await banish(targetSide, target, a.effect, run);
 }
 
 async function resolveDeaths(run) {
@@ -1853,7 +1904,8 @@ async function bossAoE(a, run) {
   if (a.ult) { await cutin(1, boss, a); check(run); }
   else arena.popText(1, a.name, 'info');
   const targets = aliveSquad();
-  const shielded = targets.map(e => e.unit.shield > 0);
+  const evaded = targets.map(e => e.unit.evade > 0);
+  const shielded = targets.map((e, i) => e.unit.shield > 0 && !evaded[i]);
   const landed = new Set();
   let total = 0;
   await arena.playAoE(a, arena.fighters[1], targets.map(e => e.fighter), (i, h) => {
@@ -1861,6 +1913,7 @@ async function bossAoE(a, run) {
     const e = targets[i], u = e.unit;
     if (u.hp <= 0) return;
     focus(e);
+    if (evaded[i]) { if (!h) swingPast(0, u); return; }
     const r = damage(boss, u, a, { shielded: shielded[i] });
     if (r.dodged) { sfx('whoosh'); arena.popText(0, 'Esquivou! 👟', 'info'); return; }
     const dealt = hurtUnit(0, u, r.dmg);
@@ -1875,6 +1928,7 @@ async function bossAoE(a, run) {
   check(run);
   boss.weakened = 0;
   targets.forEach((e, i) => {
+    if (evaded[i]) e.unit.evade = 0;
     if (!shielded[i]) return;
     e.unit.shield = 0;
     e.fighter.setShield(false);
@@ -2156,7 +2210,7 @@ function cpuChoose(side) {
   const buff = usable.find(a => a.kind === 'buff');
   if (buff && hpPct > .45 && Math.random() < .4) return buff;
   const shield = usable.find(a => a.kind === 'shield');
-  if (shield && !u.shield && hpPct < .75 && Math.random() < .4) return shield;
+  if (shield && !(shield.evade ? u.evade : u.shield) && hpPct < .75 && Math.random() < .4) return shield;
 
   const attacks = usable.filter(a => a.kind === 'attack');
   const basic = attacks.find(a => a.cost === 0) || attacks[0];
@@ -2174,6 +2228,7 @@ function cpuChoose(side) {
     if (a.effect?.type === 'drain') score += a.effect.amount * 3;
     if (a.effect?.type === 'weaken' && !foe.weakened) score += 5;
     if (a.effect?.type === 'poison') score += Math.min(a.effect.stacks, RULES.poisonMax - (foe.poison?.stacks || 0)) * RULES.poisonDmg * 2;
+    if (a.effect?.type === 'banish') score += 10 + Math.min(a.effect.energy, game.players[1 - side].energy) * 2;
     if (a.effect?.type === 'doom' && !foe.doom) score += a.effect.dmg * .7;
     if (a.effect?.type === 'printer') score = foe.printer ? 2 : a.effect.turns * a.effect.dmg * .6;
     if (a.gamble) score = .15 * foe.hp + .2 * damage(u, foe, { ...a, power: a.bigPower }, { random: false }).dmg;
@@ -2411,6 +2466,7 @@ const TIPS = [
   'Dica: levar dano enche a Fúria. Cheia, o próximo ataque é crítico.',
   'Dica: veneno acumula até 5 doses. Trocar de carta limpa tudo.',
   'Dica: apareceu ⏳? Troque de carta ou se limpe antes de zerar.',
+  'Dica: o gancho do Sargento Tussy desvia até de golpe supremo.',
   'Dica: a Entidade ATM rouba energia com o Fechamento de Mês.',
 ];
 

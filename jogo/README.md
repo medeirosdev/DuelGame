@@ -62,8 +62,9 @@ Amigo na mesma rede Wi-Fi não precisa do link público: use o endereço "Na sua
 | Leo-San · Mestre da Garça 🐉 | Mítico (sem fraqueza) | Chute da Garça: sobe num pilar de pedra na pose da garça, uma garça de luz gigante surge atrás dele e os dois mergulham num chute que explode em penas. Também tem Tapão na Orelha (PÁÁÁ! e zumbido), Pisão no Pé (cai das nuvens no pé do inimigo) e Beliscão (três beliscões que deixam ardendo). É a carta mais forte do jogo |
 | EconoGui · Economista dos Tritons | Água | Onda Gigante dos Tritons (especial provisório). Também tem A Maré Vai Subir (tridente e onda; o próximo golpe do adversário causa 35% menos), A Vitória Depende (15% hit kill, 20% dano enorme, 10% cura, 5% se machuca, 50% fica pensando) e É Só Imprimir Mais Dinheiro (máquina que tira 10 de vida por turno durante 4 turnos, mas dá +2 de ATK ao adversário a cada turno) |
 | Alex Lei · Mecânico da Phoenix | Raio | PHOENIX MECHA: as peças voam e montam um robô gigante com asas de fogo, que dá um soco-foguete e dispara o canhão do peito. Também tem Enxame de Drones (três drones kamikaze), Robô de Combate (o robô da Phoenix, com tambor giratório e dentes de tubarão, arremessa o adversário) e Torreta de Mísseis (quatro mísseis teleguiados que deixam pegando fogo) |
+| Anderson · Terror das Fontes | Raio | Bombada Atômica: fica bombado, levanta uma bomba atômica no braço e arremessa. Sobe um cogumelo e a radiação deixa 3 doses de veneno. Também tem Chicotada de Cabo, Cabo de Força (laça o inimigo, pluga numa fonte de computador e ela explode, 35% de chance de atordoar) e Nobreak Ligado (cura e limpa os efeitos ruins) |
 
-**Os Inéditos:** 10 personagens originais, sem foto. O retrato da carta é tirado do próprio boneco 3D.
+**Os Inéditos:** 11 personagens originais, sem foto. O retrato da carta é tirado do próprio boneco 3D.
 
 | Carta | Elemento | Golpe supremo e destaque |
 | --- | --- | --- |
@@ -77,8 +78,9 @@ Amigo na mesma rede Wi-Fi não precisa do link público: use o endereço "Na sua
 | Chef Malagueta · Terror do Paladar | Fogo | Vulcão Malagueta: chovem pimentas em chamas. Imune a fogo e incendeia com qualquer ataque |
 | Sucatron · Campeão do Ferro-Velho | Raio | Tempestade de Sucata: geladeira, pneu, bigorna e fogão. Ganha ATK até o fim da luta e explode ao cair |
 | Astra · Devoradora de Estrelas 🐉 | Mítico | Último Amanhecer: uma supernova. A mais forte dos Inéditos |
+| Sargento Tussy · Minhoca de Guerra 🪱 | Terra | Super Raio Gravitacional Gigatensco do Caralho Absurdo: tira 4✦ e expulsa o adversário de campo. Soco de luva de boxe, míssel meio perdido e um gancho que desvia de qualquer ataque |
 
-**Combos em dupla** (🤝): cada personagem faz combo com dois outros. Se o parceiro ainda estiver vivo no seu time (na mão), aparece um botão de combo junto com os poderes. Custa 7✦: o parceiro entra na arena, os dois atacam juntos e ele volta pro banco. O verso de cada carta mostra com quem ela combina, e a montagem do time avisa quais combos você formou.
+**Combos em dupla** (🤝): cada personagem faz combo com pelo menos dois outros. Se o parceiro ainda estiver vivo no seu time (na mão), aparece um botão de combo junto com os poderes. Custa 7✦: o parceiro entra na arena, os dois atacam juntos e ele volta pro banco. O verso de cada carta mostra com quem ela combina, e a montagem do time avisa quais combos você formou.
 
 | Dupla | Combo |
 |---|---|
@@ -102,8 +104,10 @@ Amigo na mesma rede Wi-Fi não precisa do link público: use o endereço "Na sua
 | EconoGui + Paulo | Crash da Bolsa: reunião de emergência e uma chuva de dinheiro impresso |
 | Alex Lei + Thiago | Curto-Circuito Controlado: o Thiago eletrifica o robô de combate, que entra soltando raios |
 | Alex Lei + Daniel | Firmware de Sexta: o Daniel sobe um firmware sem testar e a torreta dispara tudo de uma vez |
+| Anderson + Thiago | Gambiarra Trifásica: a fonte explode e o Thiago puxa energia de quatro postes |
+| Anderson + Sargento Tussy | Guerra Nuclear de Quintal: o míssel marca o alvo e a bomba atômica termina o serviço |
 
-Os Inéditos têm combos entre si: Zica + Sucatron, Sucatron + Marreta, Marreta + Capivara, Capivara + Vovó, Vovó + Conde, Conde + Duda, Duda + Zica, Tique-Taque + Astra, Astra + Chef e Chef + Tique-Taque.
+Os Inéditos têm combos entre si: Zica + Sucatron, Sucatron + Marreta, Marreta + Capivara, Capivara + Vovó, Vovó + Conde, Conde + Duda, Duda + Zica, Tique-Taque + Astra, Astra + Chef, Chef + Tique-Taque, Tussy + Alex Lei e Tussy + Capivara.
 
 **Mecânicas:**
 - 😡 **Fúria:** todo lutador enche a barrinha embaixo da vida ao levar dano. Cheia, o próximo ataque é crítico garantido e 25% mais forte. Vale para todos, menos os chefes.
@@ -112,6 +116,8 @@ Os Inéditos têm combos entre si: Zica + Sucatron, Sucatron + Marreta, Marreta 
 - ⏩ **Ação dupla:** chance de agir de novo no mesmo turno (uma vez por turno).
 - ⏪ **Rebobinar:** a vida volta ao ponto mais alto dos últimos 3 turnos.
 - ✨ **Limpeza:** algumas curas tiram fogo, veneno, contagem e enfraquecimento.
+- 🪝 **Gancho:** o próximo ataque inteiro passa no vazio, com efeito e tudo. Vale até para golpe supremo e de chefe.
+- 🌀 **Expulsão:** o alvo perde energia e volta pro banco; quem entra é sorteado. Sem reserva, perde a vez (chefes, 50% de chance).
 - 💥 **Garantia Vencida:** o Sucatron causa 40 de dano ao cair, mas nunca derruba com isso.
 
 **Arenas:** cada partida sorteia uma: Arena Cósmica, Escritório do SVCompras, Cachoeira do Lucas, Trono do Floquinho ou Quarto Gamer do Lord V. No X1 online, os dois jogadores veem a mesma.
@@ -166,7 +172,7 @@ Os itens ficam em `js/items.js`. Para criar um novo, copie uma entrada e combine
 ## Estrutura
 
 - `js/data.js`: cartas, elementos, poderes e regras.
-- `js/heroes.js`: os 10 Inéditos e os combos deles. `js/heroes3d.js`: os modelos. `js/powers.js`: os golpes.
+- `js/heroes.js`: os 11 Inéditos e os combos deles. `js/heroes3d.js`: os modelos. `js/powers.js`: os golpes.
 - `js/items.js`: os 33 itens e como os efeitos se somam.
 - `js/fighter.js`: o boneco 3D (corpo chibi, rosto da foto, cabelo, roupas, acessórios, animações).
 - `js/arena.js`: câmera, partículas e todos os poderes.

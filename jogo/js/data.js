@@ -4,13 +4,14 @@
    Para adicionar um amigo: coloque a foto em ../Photos/ e crie uma entrada
    em CHARACTERS.
    - face:  onde está o rosto na foto (frações de 0 a 1). cx/cy = centro do
-            rosto, size = largura do recorte em relação à largura da foto.
+            rosto, size = largura do recorte em relação à largura da foto,
+            tilt = graus que a cabeça está tombada para a direita (opcional).
    - look:  como o boneco 3D se veste (veja fighter.js).
      build    largura do corpo (1 = normal)       skin   cor da pele
      hair     cor do cabelo                         hairStyle short|spiky|swept|buzz|curly
      beard    cor da barba (ou null)                top    { type: tee|hoodie|shirt|jacket, color, inner }
      pants / shoes                                  extras  headset, backpack, lanyard, tie,
-                                                            headband, codeScreens, waterOrbs, briefcase
+                                                            headband, codeScreens, waterOrbs, briefcase, chain, powerCord
    ========================================================================== */
 
 import { atmPortrait, knightPortrait, loadLogo, loadPixelGrid } from './art.js';
@@ -536,11 +537,40 @@ CHARACTERS.push({
   ],
 });
 
-/* Os 10 Inéditos (personagens originais, sem foto) ficam em heroes.js. */
+CHARACTERS.push({
+  id: 'anderson',
+  name: 'Anderson',
+  title: 'Terror das Fontes',
+  photo: 'anderson.png',
+  face: { cx: .545, cy: .55, size: .62, tilt: 11 },
+  cardPos: '50% 62%',
+  element: 'raio',
+  colors: { primary: '#5a2c22', secondary: '#ffb02e', accent: '#7dff5a' },
+  look: {
+    build: 1.12, skin: '#c98f70', hair: '#17110e', hairStyle: 'short', beard: '#1d1511',
+    top: { type: 'tee', color: '#5a2c22' }, pants: '#23252c', shoes: '#e9e4dc',
+    extras: ['chain', 'powerCord'],
+  },
+  hp: 115, atk: 16, def: 7,
+  abilities: [
+    { id: 'chicotada', name: 'Chicotada de Cabo', cost: 0, kind: 'attack', power: 12, vfx: 'cordWhip',
+      desc: 'Gira um cabo de força feito chicote e estala na cara do adversário. Recupera +1 de energia.' },
+    { id: 'cabo-forca', name: 'Cabo de Força', cost: 4, kind: 'attack', power: 27, vfx: 'psuBlast',
+      effect: { type: 'stun', chance: .35 },
+      desc: 'Laça o inimigo com um cabo de força, pluga numa fonte de computador, vira a chavinha pro lado errado e a fonte explode. 35% de chance de atordoar.' },
+    { id: 'nobreak', name: 'Nobreak Ligado', cost: 3, kind: 'heal', power: 27, vfx: 'heal', glyphs: ['🔋', '🔌', '⚡'], cleanse: true,
+      desc: 'Caiu a luz, ele não. Recupera vida e limpa veneno, fogo, contagem e enfraquecimento.' },
+    { id: 'bombada', name: 'Bombada Atômica', cost: 7, kind: 'attack', power: 45, vfx: 'atomicBomb', ult: true,
+      effect: { type: 'poison', stacks: 3 },
+      desc: 'Fica bombado, levanta uma bomba atômica no braço e arremessa. Cogumelo na arena inteira, e a radiação deixa 3 doses de veneno.' },
+  ],
+});
+
+/* Os Inéditos (personagens originais, sem foto) ficam em heroes.js. */
 CHARACTERS.push(...HEROES);
 
 /* ---------------------------------------------------------------- combos em dupla
-   Cada personagem tem 2 parceiros. Com o parceiro vivo no time (na mão ou no
+   Cada personagem tem 2 ou mais parceiros. Com o parceiro vivo no time (na mão ou no
    banco), aparece o botão de combo: o parceiro entra junto e os dois fazem o
    golpe. hits/power valem para o golpe inteiro (como nos poderes). */
 export const COMBOS = [
@@ -600,6 +630,12 @@ export const COMBOS = [
     desc: 'O Thiago eletrifica o robô do Alex, que entra soltando raios. 45% de chance de atordoar.' },
   { id: 'firmware-sexta', pair: ['alexlei', 'daniel'], name: 'Firmware de Sexta', power: 24, hits: 2,
     desc: 'O Daniel sobe um firmware sem testar na torreta do Alex, que dispara tudo de uma vez.' },
+  { id: 'trifasica', pair: ['anderson', 'thiago'], name: 'Gambiarra Trifásica', power: 13, hits: 4,
+    steps: [['anderson', 'psuBlast', 1], ['thiago', 'poleStorm', 3]], effect: { type: 'stun', chance: .5 },
+    desc: 'O Anderson explode a fonte e o Thiago puxa a energia direto de quatro postes. 50% de chance de atordoar.' },
+  { id: 'guerra-quintal', pair: ['anderson', 'tussy'], name: 'Guerra Nuclear de Quintal', power: 26, hits: 2,
+    steps: [['tussy', 'wormMissile', 1], ['anderson', 'atomicBomb', 1]], effect: { type: 'poison', stacks: 4 },
+    desc: 'O míssel do Sargento marca o alvo e a bombada do Anderson termina o serviço. Aplica 4 doses de veneno.' },
   ...HERO_COMBOS,
 ];
 

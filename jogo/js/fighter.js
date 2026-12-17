@@ -135,6 +135,7 @@ export class Fighter {
     else if (look.capybara) this.buildCapybara();
     else if (look.bat) this.buildBat();
     else if (look.robot) this.buildRobot();
+    else if (look.worm) this.buildWorm();
     else this.buildHuman(look, B, face);
 
     for (const extra of look.extras || []) this[`extra_${extra}`]?.(look, B);
@@ -911,6 +912,27 @@ export class Fighter {
     });
     const badge = add(new THREE.PlaneGeometry(.16, .22), new THREE.MeshStandardMaterial({ map: tex, roughness: .4 }), 0, 1.3, .285);
     this.badge = badge;
+  }
+
+  extra_chain() { // correntinha de prata
+    const silver = new THREE.MeshStandardMaterial({ color: '#e8edf2', metalness: 1, roughness: .18, emissive: '#8a939c', emissiveIntensity: .25 });
+    const path = new THREE.CatmullRomCurve3([V(-.17, 1.9, .1), V(-.14, 1.74, .25), V(0, 1.6, .31), V(.14, 1.74, .25), V(.17, 1.9, .1)]);
+    const links = 22;
+    for (let i = 0; i <= links; i++) {
+      const p = path.getPointAt(i / links);
+      this.add(new THREE.TorusGeometry(.019, .007, 6, 10), silver, p.x, p.y, p.z).rotation.set(0, i % 2 ? Math.PI / 2 : 0, i);
+    }
+  }
+
+  extra_powerCord(look, B) { // cabo de força enrolado na cintura, com o plugue pendurado
+    const rubber = new THREE.MeshStandardMaterial({ color: '#17181c', roughness: .55 });
+    const brass = new THREE.MeshStandardMaterial({ color: '#ffcf6b', metalness: .9, roughness: .25 });
+    for (let i = 0; i < 3; i++) {
+      const loop = this.add(new THREE.TorusGeometry(.17 + i * .012, .022, 8, 26), rubber, .3 * B, .98 - i * .02, .06 + i * .035);
+      loop.scale.y = 1.25; loop.rotation.set(0, .9, i * .12);
+    }
+    this.add(new THREE.BoxGeometry(.09, .13, .07), rubber, .34 * B, .7, .16);
+    for (const s of [-1, 1]) this.add(new THREE.CylinderGeometry(.011, .011, .07, 8), brass, .34 * B + s * .022, .61, .16);
   }
 
   extra_tie() {
