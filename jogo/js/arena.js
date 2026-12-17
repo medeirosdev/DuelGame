@@ -15,6 +15,8 @@ import { Particles, Smoke, Sparks, Decals, CinematicShader, PT } from './fx.js';
 import { ELEMENTS, photoUrl, baseId } from './data.js';
 import { sfx } from './sfx.js';
 import { Fighter } from './fighter.js';
+import { drawnFace } from './heroes3d.js';
+import { POWERS, PowerTools } from './powers.js';
 import { THEMES, themeById, mergeStatic } from './themes.js';
 import { PRESETS, AutoQuality } from './quality.js';
 import {
@@ -103,6 +105,8 @@ export class Arena {
     this.epoch = 0;
     this.shakeAmt = 0;
     this.faces = new Map();
+    this.camVel = V();
+    this.lookVel = V();
     this.cinemaShot = null;
     this.clock = new THREE.Clock();
 
@@ -584,21 +588,82 @@ export class Arena {
       const d = this.fitDist;
       target = V(Math.sin(t * .12) * .6, 3.9 + (d - 10.8) * .3, d);
       look = V(0, 1.5, 0);
+      // acompanha de leve quem sai correndo do lugar
+      for (const f of this.fighters) {
+        if (!f || f.dead) continue;
+        const dx = THREE.MathUtils.clamp(f.root.position.x - f.home.x, -6, 6);
+        look.x += dx * .13; target.x += dx * .07; target.z -= Math.abs(dx) * .09;
+      }
     }
-    this.camPos.lerp(target, Math.min(1, realDt * speed));
-    this.camLook.lerp(look, Math.min(1, realDt * speed));
+    // a câmera acelera e freia (sem tranco ao trocar de alvo)
+    this.glide(this.camPos, this.camVel, target, 1 / (speed * 1.25), realDt);
+    this.glide(this.camLook, this.lookVel, look, 1 / (speed * 1.5), realDt);
     this.camera.position.copy(this.camPos);
     if (this.shakeAmt > .001) {
-      this.camera.position.add(V(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(this.shakeAmt * .35));
+      // tremor contínuo (soma de senos), em vez de pulos aleatórios a cada quadro
+      const q = this.shakeT = (this.shakeT || 0) + realDt * 38;
+      this.camera.position.add(V(Math.sin(q) + Math.sin(q * 2.3 + 1), Math.sin(q * 1.3 + 2) + Math.sin(q * 2.9), Math.sin(q * .9 + 4)).multiplyScalar(this.shakeAmt * .2));
       this.shakeAmt *= Math.pow(.02, realDt);
     }
     this.camera.lookAt(this.camLook);
     this.composer.render();
   }
 
+  /* Aproximação com velocidade própria (mola criticamente amortecida). */
+  glide(cur, vel, target, smooth, dt) {
+    const w = 2 / smooth, x = w * dt;
+    const e = 1 / (1 + x + .48 * x * x + .235 * x * x * x);
+    for (const k of ['x', 'y', 'z']) {
+      const d = cur[k] - target[k];
+      const tmp = (vel[k] + w * d) * dt;
+      vel[k] = (vel[k] - w * tmp) * e;
+      cur[k] = target[k] + (d + tmp) * e;
+    }
+  }
+
+  /* Retrato da carta dos Inéditos: uma foto do próprio boneco 3D. */
+  portrait(char, face, S = 640) {
+    const r = this.renderer;
+    const ratio = r.getPixelRatio(), size = r.getSize(new THREE.Vector2());
+    const f = new Fighter(this, char, 0, face);
+    const studio = new THREE.Scene();
+    const bg = canvasTexture(256, 256, (g, w) => {
+      const grad = g.createRadialGradient(w / 2, w * .42, 8, w / 2, w / 2, w * .75);
+      grad.addColorStop(0, char.colors.secondary); grad.addColorStop(.45, char.colors.primary); grad.addColorStop(1, '#0a0612');
+      g.fillStyle = grad; g.fillRect(0, 0, w, w);
+      g.translate(w / 2, w * .42); g.fillStyle = 'rgba(255,255,255,.07)';
+      for (let i = 0; i < 12; i++) { g.rotate(Math.PI / 6); g.beginPath(); g.moveTo(0, 0); g.lineTo(-18, -w); g.lineTo(18, -w); g.fill(); }
+    });
+    studio.background = bg;
+    studio.environment = this.scene.environment;
+    studio.environmentIntensity = .45;
+    const key = new THREE.DirectionalLight('#fff3e0', 2.6); key.position.set(2.5, 4, 5);
+    const rim = new THREE.DirectionalLight(char.colors.accent, 3); rim.position.set(-4, 3, -4);
+    studio.add(key, rim, new THREE.HemisphereLight('#ffffff', char.colors.primary, .9));
+    f.groundGlow.visible = false;
+    studio.add(f.root);
+    f.root.position.set(0, 0, 0);
+    f.root.rotation.y = .3;
+    f.lastPos = null;
+    for (let i = 0; i < 12; i++) f.update(.8 + i / 30, 1 / 30);
+    const at = f.headPos();
+    const cam = new THREE.PerspectiveCamera(30, 1, .1, 40);
+    cam.position.set(0, at.y + .15, 5.6);
+    cam.lookAt(0, at.y - .28, 0);
+    r.setPixelRatio(1); r.setSize(S, S, false);
+    r.render(studio, cam);
+    const c = document.createElement('canvas');
+    c.width = c.height = S;
+    c.getContext('2d').drawImage(r.domElement, 0, 0);
+    f.remove();
+    bg.dispose();
+    r.setPixelRatio(ratio); r.setSize(size.x, size.y, false);
+    return c.toDataURL('image/jpeg', .9);
+  }
+
   /* ---- invocação */
   async face(char) {
-    if (!this.faces.has(char.id)) this.faces.set(char.id, faceTexture(char));
+    if (!this.faces.has(char.id)) this.faces.set(char.id, char.hero ? (char.look.face ? drawnFace(char.look.face) : null) : faceTexture(char));
     return this.faces.get(char.id);
   }
 
@@ -4517,6 +4582,8 @@ export class Arena {
           await this.playKamehameha(who('johndoe'), target, hit);
           break;
         default:
+          // combos dos Inéditos: cada passo é o golpe de um dos dois
+          for (const [id, vfx, n] of a.duo.steps || []) await POWERS[vfx].call(this, who(id), target, hit, n, a);
           hit();
       }
     } finally {
@@ -5059,8 +5126,12 @@ export class Arena {
         await this.playErpPortal(caster, target, onHit);
         break;
       default:
-        onHit(0);
+        // golpes dos Inéditos ficam em powers.js
+        if (POWERS[ability.vfx]) await POWERS[ability.vfx].call(this, caster, target, onHit, hits, ability);
+        else onHit(0);
     }
     if (ult && caster.posing) await caster.castEnd();
   }
 }
+
+Object.assign(Arena.prototype, PowerTools);

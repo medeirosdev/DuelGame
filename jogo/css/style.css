@@ -105,9 +105,9 @@ body.in-battle .quit { top: auto; bottom: 14px; }
 .elements-legend span { color: var(--text); font-weight: 600; white-space: nowrap; }
 .hint { position: absolute; bottom: 18px; left: 0; right: 0; text-align: center; font-size: 13px; color: var(--dim); }
 
+.collection-row { display: flex; justify-content: center; align-items: center; perspective: 1400px; }
 .collection {
-  display: flex; justify-content: center; align-items: center;
-  perspective: 1400px; --w: clamp(84px, calc(52vw / (var(--n, 8) * .4 + .6)), 200px);
+  display: grid; gap: 26px; align-content: center; --w: clamp(64px, calc(48vw / (var(--n, 8) * .4 + .6)), 200px);
 }
 .collection .card-slot { margin: 0 calc(var(--w) * -.3); animation: deal 1s var(--ease-out) both; transform: translateY(var(--y, 0px)) rotate(var(--r, 0deg)); transition: transform .5s var(--ease-out); }
 .collection .card-slot:hover, .collection .card-slot:focus-within { transform: translateY(calc(var(--y, 0px) - 30px)) rotate(0deg) scale(1.08); z-index: 5; }
@@ -747,7 +747,7 @@ body[data-quality="baixa"], body[data-quality="minima"] { --panel: rgb(20 10 36 
   #screen-title { grid-template-columns: 1fr; gap: 28px; place-items: center; text-align: center; padding-block: 64px 48px; align-content: start; }
   .title-wrap { display: grid; justify-items: center; }
   .menu-actions { justify-content: center; }
-  .collection { --w: clamp(120px, 28vw, 190px); }
+  .collection { --w: clamp(52px, calc(88vw / (var(--n, 8) * .4 + .6)), 190px); gap: 18px; }
   .hint { position: static; }
 }
 @media (max-width: 760px) {
@@ -779,3 +779,16 @@ body[data-quality="baixa"], body[data-quality="minima"] { --panel: rgb(20 10 36 
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
   .banner.show { animation: none; opacity: 1; }
 }
+
+/* ---------------------------------------------------------------- Fúria, veneno e contagem */
+.hpbar::after {
+  content: ""; position: absolute; left: 0; bottom: 0; z-index: 2; height: 3px; width: var(--rage, 0%);
+  background: linear-gradient(90deg, #ff9a2b, #ff2a1a); transition: width .4s var(--ease-out);
+}
+.hpbar.is-raging { box-shadow: 0 0 14px 1px #ff3a1a; }
+.hpbar.is-raging::after { animation: rage-beat .7s ease-in-out infinite alternate; }
+@keyframes rage-beat { to { filter: brightness(1.8); } }
+.status.poison { color: #b6f56a; }
+.status.doom { color: #ffcf6b; }
+.status.rage { color: #fff; background: linear-gradient(90deg, #ff7a1a, #e0140a); }
+@media (prefers-reduced-motion: reduce) { .hpbar.is-raging::after { animation: none; } }

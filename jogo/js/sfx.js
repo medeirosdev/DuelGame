@@ -130,6 +130,12 @@ const sounds = {
   honk()    { tone('square', 420, 420, .2, .14); tone('square', 525, 525, .2, .1); },
   crash()   { burst('highpass', 1500, 6000, .5, .6); burst('lowpass', 1200, 60, 1.2, .9); tone('sine', 140, 30, .8, .8); },
   error()   { tone('square', 880, 880, .12, .15); tone('square', 587, 587, .3, .15, .13); },
+  tick()    { tone('square', 2400, 1800, .03, .12); tone('square', 1500, 1200, .03, .1, .12); },
+  bell()    { [220, 440, 663, 1108].forEach((f, i) => tone('sine', f, f * .995, 1.1 - i * .18, .3 / (i + 1))); },
+  clang()   { [523, 1240, 2210].forEach(f => tone('triangle', f, f * .97, .35, .16)); burst('highpass', 4000, 2500, .08, .35); },
+  boing()   { tone('sine', 180, 620, .16, .3); tone('sine', 620, 240, .2, .2, .15); },
+  flutter() { for (let i = 0; i < 7; i++) burst('bandpass', 700, 1500, .05, .22, i * .06, 2); },
+  rage()    { tone('sawtooth', 70, 210, .7, .25); burst('lowpass', 300, 1600, .7, .5); },
   win()     { [523, 659, 784, 1046, 1318].forEach((f, i) => tone('triangle', f, f, .4, .2, i * .12)); },
   lose()    { [392, 349, 311, 261].forEach((f, i) => tone('triangle', f, f * .98, .5, .18, i * .2)); },
 };

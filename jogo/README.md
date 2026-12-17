@@ -35,7 +35,7 @@ Amigo na mesma rede Wi-Fi não precisa do link público: use o endereço "Na sua
 
 1. Escolha **Jogar contra a CPU**, **2 jogadores (mesmo PC)** ou **⚔️ Batalha de Boss**.
 2. Monte o time: clique em 3 cartas (o número mostra a ordem).
-3. Equipe os itens: até 6 por personagem, sem repetir o mesmo item. São 30 no total: 10 de ataque, 10 de defesa e 10 de assistência. Os ícones aparecem na carta e no painel da batalha. O jogo lembra o último equipamento de cada personagem.
+3. Equipe os itens: até 6 por personagem, sem repetir o mesmo item. São 33 no total: 11 de ataque, 11 de defesa e 11 de assistência. Os ícones aparecem na carta e no painel da batalha. O jogo lembra o último equipamento de cada personagem.
 4. Escolha qual carta invocar. Ela voa até o círculo e o lutador 3D aparece.
 5. Na sua vez, escolha um poder (ou aperte 1–4), um combo em dupla ou troque de carta. Cada turno dá +2 de energia (✦); o ataque básico é grátis e devolve +1.
 6. Quando um lutador cai, o dono invoca o próximo. Vence quem derrubar as 3 cartas do outro.
@@ -63,6 +63,21 @@ Amigo na mesma rede Wi-Fi não precisa do link público: use o endereço "Na sua
 | EconoGui · Economista dos Tritons | Água | Onda Gigante dos Tritons (especial provisório). Também tem A Maré Vai Subir (tridente e onda; o próximo golpe do adversário causa 35% menos), A Vitória Depende (15% hit kill, 20% dano enorme, 10% cura, 5% se machuca, 50% fica pensando) e É Só Imprimir Mais Dinheiro (máquina que tira 10 de vida por turno durante 4 turnos, mas dá +2 de ATK ao adversário a cada turno) |
 | Alex Lei · Mecânico da Phoenix | Raio | PHOENIX MECHA: as peças voam e montam um robô gigante com asas de fogo, que dá um soco-foguete e dispara o canhão do peito. Também tem Enxame de Drones (três drones kamikaze), Robô de Combate (o robô da Phoenix, com tambor giratório e dentes de tubarão, arremessa o adversário) e Torreta de Mísseis (quatro mísseis teleguiados que deixam pegando fogo) |
 
+**Os Inéditos:** 10 personagens originais, sem foto. O retrato da carta é tirado do próprio boneco 3D.
+
+| Carta | Elemento | Golpe supremo e destaque |
+| --- | --- | --- |
+| Zica Turbo · Entregadora Supersônica | Raio | Rota do Ciclone: corre em volta do inimigo até virar um tornado. Frágil, mas esquiva 20% e tem 30% de chance de agir duas vezes |
+| Dona Marreta · Mestra de Obras | Terra | Entrega das Chaves: um guindaste solta um prédio. Tanque que ergue muro e concreta o inimigo |
+| Duda Neon · Fora da Lei da Orla | Água | Assalto à Beira-Mar: holofotes e um cofre caindo do céu. Rouba energia a cada golpe |
+| Vovó Nita · Feiticeira do Tricô | Cósmico | Novelo Cósmico: rola o universo por cima do inimigo. Veneno, e sobrevive uma vez a um golpe fatal |
+| Capitão Capivara · Zen das Águas | Água | Debandada do Bando: treze capivaras atravessam a arena. Muita vida e imune a atordoamento |
+| Madame Tique-Taque · Relojoeira do Tempo ✨ | Lendário | Doze Badaladas: doze golpes à meia-noite. Rebobina a vida e pendura bomba-relógio |
+| Conde Soneca · Morcego Insone às Avessas | Sombra | Lua do Sono Eterno: uma lua rubra de touca cai no inimigo. Recupera vida a cada golpe |
+| Chef Malagueta · Terror do Paladar | Fogo | Vulcão Malagueta: chovem pimentas em chamas. Imune a fogo e incendeia com qualquer ataque |
+| Sucatron · Campeão do Ferro-Velho | Raio | Tempestade de Sucata: geladeira, pneu, bigorna e fogão. Ganha ATK até o fim da luta e explode ao cair |
+| Astra · Devoradora de Estrelas 🐉 | Mítico | Último Amanhecer: uma supernova. A mais forte dos Inéditos |
+
 **Combos em dupla** (🤝): cada personagem faz combo com dois outros. Se o parceiro ainda estiver vivo no seu time (na mão), aparece um botão de combo junto com os poderes. Custa 7✦: o parceiro entra na arena, os dois atacam juntos e ele volta pro banco. O verso de cada carta mostra com quem ela combina, e a montagem do time avisa quais combos você formou.
 
 | Dupla | Combo |
@@ -87,6 +102,17 @@ Amigo na mesma rede Wi-Fi não precisa do link público: use o endereço "Na sua
 | EconoGui + Paulo | Crash da Bolsa: reunião de emergência e uma chuva de dinheiro impresso |
 | Alex Lei + Thiago | Curto-Circuito Controlado: o Thiago eletrifica o robô de combate, que entra soltando raios |
 | Alex Lei + Daniel | Firmware de Sexta: o Daniel sobe um firmware sem testar e a torreta dispara tudo de uma vez |
+
+Os Inéditos têm combos entre si: Zica + Sucatron, Sucatron + Marreta, Marreta + Capivara, Capivara + Vovó, Vovó + Conde, Conde + Duda, Duda + Zica, Tique-Taque + Astra, Astra + Chef e Chef + Tique-Taque.
+
+**Mecânicas:**
+- 😡 **Fúria:** todo lutador enche a barrinha embaixo da vida ao levar dano. Cheia, o próximo ataque é crítico garantido e 25% mais forte. Vale para todos, menos os chefes.
+- 🧪 **Veneno:** 4 de dano por dose a cada turno, por 3 turnos. Acumula até 5 doses e cada nova dose renova a duração.
+- ⏳ **Contagem regressiva:** quando zera, explode. Trocar de carta ou se limpar cancela.
+- ⏩ **Ação dupla:** chance de agir de novo no mesmo turno (uma vez por turno).
+- ⏪ **Rebobinar:** a vida volta ao ponto mais alto dos últimos 3 turnos.
+- ✨ **Limpeza:** algumas curas tiram fogo, veneno, contagem e enfraquecimento.
+- 💥 **Garantia Vencida:** o Sucatron causa 40 de dano ao cair, mas nunca derruba com isso.
 
 **Arenas:** cada partida sorteia uma: Arena Cósmica, Escritório do SVCompras, Cachoeira do Lucas, Trono do Floquinho ou Quarto Gamer do Lord V. No X1 online, os dois jogadores veem a mesma.
 
@@ -140,7 +166,8 @@ Os itens ficam em `js/items.js`. Para criar um novo, copie uma entrada e combine
 ## Estrutura
 
 - `js/data.js`: cartas, elementos, poderes e regras.
-- `js/items.js`: os 30 itens e como os efeitos se somam.
+- `js/heroes.js`: os 10 Inéditos e os combos deles. `js/heroes3d.js`: os modelos. `js/powers.js`: os golpes.
+- `js/items.js`: os 33 itens e como os efeitos se somam.
 - `js/fighter.js`: o boneco 3D (corpo chibi, rosto da foto, cabelo, roupas, acessórios, animações).
 - `js/arena.js`: câmera, partículas e todos os poderes.
 - `js/themes.js`: as arenas temáticas (céu, piso, luz e cenário).

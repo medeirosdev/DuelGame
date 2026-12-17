@@ -13,9 +13,20 @@ import {
 } from './util.js';
 import { ELEMENTS } from './data.js';
 import { sfx } from './sfx.js';
+import { HeroParts } from './heroes3d.js';
 
 const R = .52; // raio da cabeça
 const UP = V(0, 1, 0);
+const ELBOW = .34, KNEE = .4; // distância do ombro ao cotovelo e do quadril ao joelho
+
+/* Aproximação suave que não depende do FPS (o mesmo movimento a 30 ou 144). */
+const damp = (from, to, rate, dt) => to + (from - to) * Math.exp(-rate * dt);
+/* Mola amortecida: passa um pouco do ponto e volta, como um corpo de verdade. */
+function spring(s, target, stiffness, damping, dt) {
+  s.v += ((target - s.x) * stiffness - s.v * damping) * dt;
+  s.x += s.v * dt;
+  return s.x;
+}
 
 /* Injeta nos materiais do lutador: luz de contorno (cor do lado do jogador)
    e o efeito de materializar/desintegrar com borda brilhante. */
@@ -71,6 +82,9 @@ export class Fighter {
     this.hitFlash = 0;
     this.burning = false;
     this.orbiters = [];
+    this.recoil = { x: 0, v: 0 };
+    this.twist = { x: 0, v: 0 };
+    this.twistTo = 0;
 
     const look = char.look;
     const B = look.build ?? 1;
@@ -118,9 +132,21 @@ export class Fighter {
     else if (look.blocky) this.buildBlocky(look);
     else if (look.knight) this.buildKnight(look);
     else if (look.voxel) this.buildVoid(look);
+    else if (look.capybara) this.buildCapybara();
+    else if (look.bat) this.buildBat();
+    else if (look.robot) this.buildRobot();
     else this.buildHuman(look, B, face);
 
     for (const extra of look.extras || []) this[`extra_${extra}`]?.(look, B);
+    // o que está na mão acompanha o antebraço, não o ombro
+    for (const a of this.arms) {
+      if (!a.elbow) continue;
+      for (const o of [...a.pivot.children]) {
+        if (o === a.elbow || o.position.y > -.6) continue;
+        a.elbow.add(o);
+        o.position.y += ELBOW;
+      }
+    }
 
     // brilho no chão
     this.groundGlow = new THREE.Mesh(
@@ -210,11 +236,16 @@ export class Fighter {
         const pivot = new THREE.Group();
         pivot.position.set(s * .19 * B, .92, 0);
         body.add(pivot);
-        add(new THREE.CapsuleGeometry(.15 * Math.sqrt(B), .5, 6, 12), m.pants, 0, -.28, 0, pivot);
-        const shoe = add(new THREE.CapsuleGeometry(.12, .18, 6, 12), m.shoes, 0, -.8, .06, pivot);
+        const thick = Math.sqrt(B);
+        add(new THREE.CapsuleGeometry(.155 * thick, .24, 6, 14), m.pants, 0, -.18, 0, pivot);
+        const knee = new THREE.Group();
+        knee.position.y = -KNEE;
+        pivot.add(knee);
+        add(new THREE.CapsuleGeometry(.14 * thick, .24, 6, 14), m.pants, 0, -.14, 0, knee);
+        const shoe = add(new THREE.CapsuleGeometry(.12, .18, 6, 12), m.shoes, 0, -.4, .06, knee);
         shoe.rotation.x = Math.PI / 2;
         shoe.scale.set(1.15, 1, .9);
-        return { pivot, s };
+        return { pivot, knee, s };
       });
       add(new THREE.CylinderGeometry(.3 * B, .31 * B, .26, 24), m.pants, 0, 1.0, 0);
 
@@ -236,16 +267,21 @@ export class Fighter {
         pivot.position.set(sx, 1.74, 0);
         body.add(pivot);
         const thick = Math.sqrt(B);
+        const elbow = new THREE.Group();
+        elbow.position.y = -ELBOW;
+        pivot.add(elbow);
         if (longSleeve) {
-          add(new THREE.CapsuleGeometry(.12 * thick, .4, 6, 12), m.top, 0, -.3, 0, pivot);
-          add(new THREE.TorusGeometry(.1 * thick, .03, 8, 18), look.top.type === 'shirt' ? m.white : m.top, 0, -.53, 0, pivot).rotation.x = Math.PI / 2;
+          add(new THREE.CapsuleGeometry(.122 * thick, .2, 6, 14), m.top, 0, -.18, 0, pivot);
+          add(new THREE.CapsuleGeometry(.115 * thick, .14, 6, 14), m.top, 0, -.08, 0, elbow);
+          add(new THREE.TorusGeometry(.1 * thick, .03, 8, 18), look.top.type === 'shirt' ? m.white : m.top, 0, -.19, 0, elbow).rotation.x = Math.PI / 2;
         } else {
           add(new THREE.CapsuleGeometry(.13 * thick, .12, 6, 12), m.top, 0, -.13, 0, pivot);
-          add(new THREE.CapsuleGeometry(.095 * thick, .3, 6, 12), m.skin, 0, -.42, 0, pivot);
+          add(new THREE.CapsuleGeometry(.098 * thick, .1, 6, 14), m.skin, 0, -.28, 0, pivot);
+          add(new THREE.CapsuleGeometry(.094 * thick, .16, 6, 14), m.skin, 0, -.12, 0, elbow);
         }
-        const fist = add(new THREE.SphereGeometry(.12 * thick, 18, 14), m.skin, 0, -.67, 0, pivot);
+        const fist = add(new THREE.SphereGeometry(.12 * thick, 18, 14), m.skin, 0, -.67 + ELBOW, 0, elbow);
         pivot.rotation.z = s * .14;
-        return { pivot, fist, s };
+        return { pivot, elbow, fist, s };
       });
 
       this.buildTop(look, B);
@@ -260,6 +296,7 @@ export class Fighter {
         map: face, emissive: 0xffffff, emissiveMap: face, emissiveIntensity: .45,
         roughness: .6, transparent: true, color: 0xe4e4e4,
       });
+      if (look.face) { this.faceMat.emissiveIntensity = .12; this.faceMat.color.set('#ffffff'); this.faceMat.roughness = .45; }
       add(new THREE.SphereGeometry(R * 1.012, 48, 32, Math.PI / 2 - phiLen / 2, phiLen, Math.PI * .1, Math.PI * .7), this.faceMat, 0, 0, 0, head);
       this.buildHair(look);
       if (look.beard) {
@@ -1156,7 +1193,7 @@ export class Fighter {
     if (!this.lastPos) this.lastPos = pos.clone();
     if (dt > 1e-4) {
       const spd = Math.hypot(pos.x - this.lastPos.x, pos.z - this.lastPos.z) / dt;
-      this.speed = THREE.MathUtils.lerp(this.speed || 0, spd, Math.min(1, dt * 12));
+      this.speed = damp(this.speed || 0, Math.min(spd, 14), 12, dt);
     }
     this.lastPos.copy(pos);
     const run = Math.min(1, (this.speed || 0) / 5);
@@ -1168,23 +1205,54 @@ export class Fighter {
     if (this.skate && !this.posing) this.skate.rotation.z = Math.sin(p * 1.6) * .04;
     if (this.codeRings) for (const ring of this.codeRings) ring.rotation.y += dt * ring.userData.speed;
     if (this.gem) this.gem.rotation.y += dt * 2;
-    this.head.rotation.y = Math.sin(p * .7) * .14;
-    this.head.rotation.z = Math.sin(p * 1.1) * .03;
+    // molas: a cabeça e o tronco chegam depois do resto do corpo
+    const sdt = Math.min(dt, 1 / 30);
+    const recoil = spring(this.recoil, 0, 150, 11, sdt);
+    const twist = spring(this.twist, this.twistTo, 210, 19, sdt);
+    const sway = Math.sin(p * 1.1);
+    this.head.rotation.x = THREE.MathUtils.clamp(-recoil * .5 + Math.sin(p * 2.2 - .7) * .022 - run * .16, -.7, .7);
+    this.head.rotation.y = Math.sin(p * .7) * .14 - twist * .55; // os olhos ficam no adversário
+    this.head.rotation.z = sway * .035;
+    this.body.rotation.y = twist + sway * .025;
+    if (this.legs?.[0].knee && !this.glitchy && !this.posing) this.body.position.x = damp(this.body.position.x, sway * .035 * (1 - run), 8, dt);
     if (this.legs) {
       this.legs.forEach((l, i) => {
-        const stride = Math.sin(this.runPhase + i * Math.PI) * .95 * run;
-        l.pivot.rotation.x = THREE.MathUtils.lerp(l.pivot.rotation.x, stride, Math.min(1, dt * 18));
+        const ph = this.runPhase + i * Math.PI;
+        const air = THREE.MathUtils.clamp((pos.y - this.home.y) * .9, 0, 1); // no ar as pernas recolhem
+        const squat = THREE.MathUtils.clamp((1 - this.body.scale.y / this.baseScale.y) * 2.4, 0, .9);
+        const stride = Math.sin(ph) * .95 * run - air * (i ? .75 : .2) - squat * .55;
+        l.pivot.rotation.x = damp(l.pivot.rotation.x, stride, 18, dt);
+        if (!l.knee) return;
+        // o peso passa de uma perna para a outra quando está parado
+        const rest = .05 + Math.max(0, l.s * sway) * .16;
+        const bend = run * (.35 + Math.max(0, Math.cos(ph)) * 1.25) + air * (i ? 1.2 : .55) + squat * 1.1 + rest * (1 - run);
+        l.knee.rotation.x = damp(l.knee.rotation.x, bend, 20, dt);
+        l.pivot.rotation.z = damp(l.pivot.rotation.z, l.s * (.05 + (1 - run) * .03), 10, dt);
       });
     }
-    if (!this.hop && !this.hover) this.body.rotation.x = THREE.MathUtils.lerp(this.body.rotation.x, run * .28, Math.min(1, dt * 10));
+    if (!this.hop && !this.hover) this.body.rotation.x = damp(this.body.rotation.x, run * .28 - recoil * .3, 14, dt);
     if (this.torso) this.torso.scale.y = 1 + Math.sin(p * 2.2) * .03; // respiração
     if (!this.posing) {
       for (const a of this.arms) {
         const swing = -Math.sin(this.runPhase + (a.s > 0 ? 0 : Math.PI)) * .9 * run;
-        a.pivot.rotation.x = Math.sin(p * 2.2 + a.s) * .1 + swing;
-        a.pivot.rotation.z = a.s * (.14 + Math.sin(p * 2.2) * .04);
+        // guarda solta: o braço do golpe um pouco à frente, pronto pra briga
+        const guard = a.elbow ? (a === this.punchArm() ? -.34 : -.16) * (1 - run) : 0;
+        a.pivot.rotation.x = damp(a.pivot.rotation.x, guard + Math.sin(p * 2.2 + a.s) * .09 + swing + recoil * .35, 16, dt);
+        a.pivot.rotation.z = damp(a.pivot.rotation.z, a.s * (.16 + Math.sin(p * 2.2 - .5) * .045 + Math.abs(recoil) * .25), 14, dt);
       }
     }
+    // cotovelo: dobra sozinho conforme a pose do ombro (armado = dobrado,
+    // soco = esticado), então todo golpe antigo ganha o movimento de graça
+    for (const a of this.arms) {
+      if (!a.elbow) continue;
+      const x = a.pivot.rotation.x;
+      const bend = this.posing
+        ? (x > -.5 ? THREE.MathUtils.lerp(.55, 1.95, THREE.MathUtils.clamp((x + .5) / .9, 0, 1)) : x > -1.9 ? THREE.MathUtils.lerp(.04, .55, (x + 1.9) / 1.4) : .3)
+        : THREE.MathUtils.lerp(.5 + Math.sin(p * 2.2 + a.s) * .06, 1.45, run);
+      a.elbow.rotation.x = damp(a.elbow.rotation.x, -bend, this.posing ? 34 : 14, dt);
+    }
+    this.updateHero(t, p, dt);
+    this.updateFury(t, dt);
     if (this.glitchy && !this.posing) {
       // falhas de imagem rápidas, de vez em quando
       this.glitchT = (this.glitchT ?? 1) - dt;
@@ -1218,6 +1286,9 @@ export class Fighter {
         intensity: 2.2, size: rand(.15, .3), life: rand(.35, .65), grow: -.4,
       });
       if (Math.random() < .25) this.arena.smoke.emit({ pos: this.root.position.clone().add(V(rand(-.3, .3), rand(1.5, 2.6), 0)), vel: V(0, .6, 0), color: '#2a2424', size: .6, life: 1.4, alpha: .35 });
+    }
+    if (this.poisoned && Math.random() < dt * 14) {
+      this.arena.particles.emit({ pos: this.root.position.clone().add(V(rand(-.5, .5), rand(.4, 2.2), rand(-.3, .4))), vel: V(rand(-.1, .1), rand(.5, 1.1), 0), color: '#c8ff6a', color2: '#4fae2c', intensity: 1.3, size: rand(.08, .2), life: rand(.5, 1), kind: 2 });
     }
     if (this.stars) {
       this.stars.rotation.y += dt * 4;
@@ -1325,42 +1396,61 @@ export class Fighter {
     const to = target.root.position.clone().sub(dir.clone().multiplyScalar(1.3));
     const main = this.punchArm();
     // antecipação: agacha e recua um pouco antes do bote
-    const crouch = this.home.clone().sub(dir.clone().multiplyScalar(.3));
-    await tween(140, k => {
+    const crouch = this.home.clone().sub(dir.clone().multiplyScalar(.42));
+    this.twistTo = main.s * -.75; // o quadril arma antes do braço
+    await tween(190, k => {
       this.root.position.lerpVectors(this.home, crouch, k);
       this.root.rotation.y = THREE.MathUtils.lerp(this.facing, face, k);
-      this.squash(1 - k * .16);
-      main.pivot.rotation.x = k * .5;
+      this.squash(1 - k * .18);
+      main.pivot.rotation.x = k * .75;
     }, ease.outQuad);
     sfx('whoosh');
     await tween(230, (k, t) => {
       this.root.position.lerpVectors(crouch, to, k);
       this.root.position.y += Math.sin(k * Math.PI) * .5;
       this.squash(.84 + Math.sin(t * Math.PI) * .34); // estica no meio do salto
-      main.pivot.rotation.x = .5 - k * 1.1;
+      main.pivot.rotation.x = .75 - k * .35;
       if (Math.random() < .7) this.arena.particles.emit({ pos: this.root.position.clone().add(V(rand(-.3, .3), rand(.3, 1.8), 0)), vel: dir.clone().multiplyScalar(-2), color: this.char.colors.secondary, intensity: 1.4, size: rand(.06, .12), life: .3 });
     }, ease.inQuad);
     this.squash(.9);
     for (let i = 0; i < hits; i++) {
       const arm = i % 2 ? this.arms.find(a => a !== main) : main;
-      await tween(70, k => { arm.pivot.rotation.x = -.6 - k * 1.1; arm.pivot.rotation.z = arm.s * (.14 + k * .25); }, ease.outQuad);
+      const x0 = arm.pivot.rotation.x, z0 = arm.pivot.rotation.z;
+      const base = this.root.position.clone();
+      this.twistTo = arm.s * .7; // o tronco gira junto com o soco
+      await tween(85, k => {
+        arm.pivot.rotation.x = THREE.MathUtils.lerp(x0, -1.75, k);
+        arm.pivot.rotation.z = THREE.MathUtils.lerp(z0, -arm.s * .12, k);
+        this.root.position.copy(base).addScaledVector(dir, k * .14);
+      }, ease.inQuad);
       onImpact?.(i);
-      await tween(110, k => { arm.pivot.rotation.x = -1.7 + k * 1.1; this.squash(.9 + k * .1); });
+      // acompanha o golpe antes de recolher
+      await tween(i === hits - 1 ? 170 : 105, (k, t) => {
+        arm.pivot.rotation.x = -1.75 + Math.sin(t * Math.PI * .5) * 1.35;
+        this.root.position.copy(base).addScaledVector(dir, (1 - k) * .14);
+        this.squash(.9 + k * .1);
+      }, ease.outQuad);
     }
+    this.twistTo = 0;
     await wait(80);
     const back = this.root.position.clone();
-    await tween(380, k => {
-      this.root.position.lerpVectors(back, this.home, k);
-      this.root.rotation.y = THREE.MathUtils.lerp(face, this.facing, k);
-      for (const a of this.arms) a.pivot.rotation.x *= .85;
-    }, ease.outCubic);
+    // volta num salto curto pra trás e assenta
     this.posing = false;
+    await tween(430, (k, t) => {
+      this.root.position.lerpVectors(back, this.home, k);
+      this.root.position.y = this.home.y + Math.sin(t * Math.PI) * .32;
+      this.root.rotation.y = THREE.MathUtils.lerp(face, this.facing, k);
+    }, ease.inOut);
+    this.arena.dust(this.feet(), 8, .5);
+    tween(220, (k, t) => { if (!this.dead) this.squash(1 - Math.sin(t * Math.PI) * .08); }, ease.linear);
   }
 
   /* Reação ao dano. strength ≥ 2 arremessa o lutador para longe. */
   async hurt(strength = 1) {
     if (this.dead) return;
     this.hitFlash = 1;
+    this.recoil.v += 5 + 5 * Math.min(strength, 2); // chicotada na cabeça e nos ombros
+    this.twist.v += (Math.random() < .5 ? -1 : 1) * 4 * Math.min(strength, 2);
     this.squash(1 - Math.min(.3, .14 * strength));
     tween(380, k => { if (!this.dead) this.squash(1 - Math.min(.3, .14 * strength) * (1 - k)); }, ease.outBack);
     const back = this.side === 0 ? -1 : 1;
@@ -1405,6 +1495,35 @@ export class Fighter {
     } else if (!on && this.stars) {
       dispose(this.stars);
       this.stars = null;
+    }
+  }
+
+  /* Fúria cheia: aura de brasas e contorno vermelho até o próximo ataque. */
+  setFury(on) {
+    if (on === !!this.fury) return;
+    this.fury = on;
+    if (on) {
+      this.rimBase ??= this.fx.uRim.value.clone();
+      this.furyGlow = glowSprite('#ff3a1a', 3.6, .5);
+      this.furyGlow.position.set(0, 1.3, -.3);
+      this.root.add(this.furyGlow);
+      sfx('rage');
+      this.arena.shockwave(this.feet(), '#ff3a1a', 4, 500);
+      this.arena.particles.burst(this.chest(), 60, { speed: 6, colors: ['#ffd27a', '#ff3a1a'], size: .13, life: .7, drag: 2 });
+    } else {
+      this.fx.uRim.value.copy(this.rimBase);
+      dispose(this.furyGlow);
+      this.furyGlow = null;
+    }
+  }
+
+  updateFury(t, dt) {
+    if (!this.fury) return;
+    const beat = .75 + Math.sin(t * 9) * .25;
+    this.fx.uRim.value.set('#ff2a0a').multiplyScalar(.9 * beat);
+    this.furyGlow.material.opacity = beat;
+    if (Math.random() < dt * 34) {
+      this.arena.particles.emit({ pos: this.root.position.clone().add(V(rand(-.6, .6), rand(.1, 2), rand(-.4, .4))), vel: V(0, rand(1.5, 3), 0), color: '#ffd27a', color2: '#ff2a00', intensity: 2, size: rand(.07, .16), life: rand(.4, .8), kind: 3 });
     }
   }
 
@@ -1461,6 +1580,7 @@ export class Fighter {
 
   async die() {
     this.dead = true;
+    this.setFury(false);
     this.setStunned(false);
     this.setShield(false);
     this.burning = false;
@@ -1513,3 +1633,5 @@ export class Fighter {
     dispose(this.root);
   }
 }
+
+Object.assign(Fighter.prototype, HeroParts);

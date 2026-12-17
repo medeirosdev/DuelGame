@@ -14,6 +14,7 @@
    ========================================================================== */
 
 import { atmPortrait, knightPortrait, loadLogo, loadPixelGrid } from './art.js';
+import { HEROES, HERO_COMBOS } from './heroes.js';
 
 export const PHOTO_DIR = '../Photos/';
 export const TEAM_SIZE = 3;
@@ -37,12 +38,12 @@ export const ELEMENT_CYCLE = ['raio', 'agua', 'fogo', 'cosmo', 'terra', 'sombra'
 export const BEATS = Object.fromEntries(ELEMENT_CYCLE.map((e, i) => [e, ELEMENT_CYCLE[(i + 1) % ELEMENT_CYCLE.length]]));
 
 /* Habilidades
-   kind:   'attack' | 'heal' | 'shield'
+   kind:   'attack' | 'heal' | 'shield' | 'buff'
    power:  força de cada golpe (dano ≈ power × ATK/12 − DEF×0,6)
    hits:   quantos golpes
    ult:    golpe supremo (cut-in de anime + câmera cinematográfica)
    vfx:    efeito 3D (ver Arena.play)
-   effect: { type: 'stun' | 'burn' | 'backfire' | 'miguel' | 'weaken' | 'printer', chance, turns, dmg }
+   effect: { type: 'stun' | 'burn' | 'backfire' | 'miguel' | 'weaken' | 'printer' | 'poison' | 'doom', chance, turns, dmg }
    gamble: golpe de sorte (A Vitória Depende): o resultado é sorteado na hora
    execute: { below, mult }  dano multiplicado se o alvo estiver com pouca vida  */
 export const CHARACTERS = [
@@ -535,6 +536,9 @@ CHARACTERS.push({
   ],
 });
 
+/* Os 10 Inéditos (personagens originais, sem foto) ficam em heroes.js. */
+CHARACTERS.push(...HEROES);
+
 /* ---------------------------------------------------------------- combos em dupla
    Cada personagem tem 2 parceiros. Com o parceiro vivo no time (na mão ou no
    banco), aparece o botão de combo: o parceiro entra junto e os dois fazem o
@@ -596,6 +600,7 @@ export const COMBOS = [
     desc: 'O Thiago eletrifica o robô do Alex, que entra soltando raios. 45% de chance de atordoar.' },
   { id: 'firmware-sexta', pair: ['alexlei', 'daniel'], name: 'Firmware de Sexta', power: 24, hits: 2,
     desc: 'O Daniel sobe um firmware sem testar na torreta do Alex, que dispara tudo de uma vez.' },
+  ...HERO_COMBOS,
 ];
 
 /* Fases extras contam como o personagem original para os combos. */
@@ -612,6 +617,12 @@ export const RULES = {
   elementMult: 1.25,
   swapPenalty: .2, // quem entra trocado causa 20% menos dano no próximo golpe
   comboCost: 7,
+  extraTurnMax: 1,     // ações extras por turno (Sem Freio, Hora Extra)
+  poisonDmg: 4,        // dano por dose de veneno, por turno
+  poisonMax: 5,
+  poisonTurns: 3,
+  rageGain: 170,       // % de fúria ganha ao perder a vida inteira
+  rageDmg: .25,        // golpe em fúria: crítico garantido e +25% de dano
 };
 
 /* ---------------------------------------------------------------- chefões

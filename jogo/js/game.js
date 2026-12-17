@@ -58,6 +58,11 @@ const teamCombos = ids => {
 
 // retratos gerados a partir de logos precisam estar prontos antes de montar as cartas
 await artReady;
+// os Inéditos não têm foto: o retrato é tirado do próprio boneco 3D
+for (const c of CHARACTERS) {
+  if (!c.hero) continue;
+  try { c.art = arena.portrait(c, await arena.face(c)); } catch (err) { console.warn(`Retrato de ${c.name} falhou:`, err); }
+}
 
 
 let game = { run: 0 };
@@ -173,6 +178,9 @@ function onActivate(card, fn) {
 /* Leque de cartas: rotação e altura de cada uma dependem da posição. */
 function fan(slots, step = 6, lift = 10) {
   const mid = (slots.length - 1) / 2;
+  // leque grande abre menos por carta, para as pontas não virarem de lado
+  const open = Math.min(1, 3.5 / Math.max(1, mid));
+  step *= open; lift *= open;
   slots.forEach((s, i) => {
     s.style.setProperty('--r', `${(i - mid) * step}deg`);
     s.style.setProperty('--y', `${Math.abs(i - mid) * lift}px`);
@@ -235,11 +243,20 @@ function buildCollection() {
     const card = makeCard(c);
     const s = slot(card, { label: `Carta de ${c.name}. Clique para virar.` });
     onActivate(card, () => { unlockAudio(); card.classList.toggle('is-flipped'); sfx('card'); });
-    wrap.append(s);
     return s;
   });
-  wrap.style.setProperty('--n', slots.length);
-  fan(slots);
+  // duas fileiras quando a coleção é grande, para cada carta continuar legível
+  const rows = slots.length > 12 ? 2 : 1;
+  const per = Math.ceil(slots.length / rows);
+  wrap.style.setProperty('--n', per);
+  for (let r = 0; r < rows; r++) {
+    const row = document.createElement('div');
+    row.className = 'collection-row';
+    const part = slots.slice(r * per, (r + 1) * per);
+    row.append(...part);
+    wrap.append(row);
+    fan(part, 4, 6);
+  }
 }
 
 let demoTimer = 0;
@@ -539,6 +556,9 @@ function statusHTML(u) {
   if (boost > 0) st.push(`<span class="status shield">💪 +${boost} ATK</span>`);
   if (u.swapPenalty) st.push(`<span class="status swap">🔄 −${Math.round(u.swapPenalty * 100)}%</span>`);
   if (u.weakened) st.push(`<span class="status swap">🌊 −${Math.round(u.weakened * 100)}%</span>`);
+  if (u.poison) st.push(`<span class="status poison" title="Veneno: ${u.poison.stacks * RULES.poisonDmg} de dano por turno">🧪 ${u.poison.stacks} · ${u.poison.turns}t</span>`);
+  if (u.doom) st.push(`<span class="status doom" title="Explode e causa ${u.doom.dmg} de dano">⏳ ${u.doom.turns}</span>`);
+  if (u.rage >= 100) st.push('<span class="status rage" title="Próximo ataque: crítico garantido e mais forte">😡 FÚRIA</span>');
   if (u.printer) st.push(`<span class="status burn">💸 ${u.printer.turns}</span>`);
   return st.join('');
 }
@@ -563,6 +583,7 @@ function renderHUD() {
     el.querySelector('.hp-lag').style.width = `${pct}%`;
     el.querySelector('.hp-text').textContent = u ? `${u.hp} / ${u.maxHp}` : '';
     const bar = el.querySelector('.hpbar');
+    setRage(bar, u);
     bar.classList.toggle('is-mid', pct <= 50 && pct > 25);
     bar.classList.toggle('is-low', pct <= 25);
     el.querySelector('.energy').innerHTML =
@@ -583,6 +604,12 @@ function renderHUD() {
     : game.mode === 'online' ? (p.isRemote ? `Vez de ${p.name}` : 'Sua vez')
       : `Vez do ${p.name}`;
   who.style.color = SIDE_COLORS[game.turn];
+}
+
+/* Barrinha de Fúria embaixo da vida. */
+function setRage(bar, u) {
+  bar.style.setProperty('--rage', `${u && !u.char.boss ? Math.min(100, u.rage) : 0}%`);
+  bar.classList.toggle('is-raging', !!u && u.rage >= 100);
 }
 
 function log(html) {
@@ -677,7 +704,7 @@ function pickAbility(side) {
       b.className = `ability${a.ult ? ' is-ult' : ''}`;
       b.type = 'button';
       b.style.setProperty('--c', ELEMENTS[u.char.element].color);
-      const tag = a.ult ? 'Supremo' : a.kind === 'heal' ? 'Cura' : a.kind === 'shield' ? 'Defesa' : `Ataque${a.hits > 1 ? ` ×${a.hits}` : ''}`;
+      const tag = a.ult ? 'Supremo' : a.kind === 'heal' ? 'Cura' : a.kind === 'shield' ? 'Defesa' : a.kind === 'buff' ? 'Reforço' : `Ataque${a.hits > 1 ? ` ×${a.hits}` : ''}`;
       const cost = costOf(u, a);
       b.innerHTML = `
         <span class="ability-tag">${tag}</span>
@@ -685,9 +712,11 @@ function pickAbility(side) {
         <span class="ability-desc">${a.desc}</span>
         <kbd class="ability-key">${i + 1}</kbd>`;
       const fullHp = a.kind === 'heal' && u.hp >= u.maxHp;
-      b.disabled = cost > p.energy || fullHp;
+      const maxed = a.kind === 'buff' && u.buffs >= a.max;
+      b.disabled = cost > p.energy || (fullHp && !(a.cleanse && ailing(u))) || maxed;
       if (cost > p.energy) b.title = `Precisa de ${cost}✦ de energia`;
-      else if (fullHp) b.title = 'A vida já está cheia';
+      else if (maxed) b.title = 'Já está no máximo';
+      else if (b.disabled) b.title = 'A vida já está cheia';
       b.addEventListener('pointerenter', () => { if (!b.disabled) sfx('hover'); });
       b.addEventListener('click', () => {
         if (!choose) return;
@@ -764,8 +793,75 @@ function makeUnit(c, items = []) {
   return {
     char: c, items, mods, hp, maxHp: hp, atk: c.atk + (mods.atk || 0), def: c.def + (mods.def || 0),
     stun: 0, burn: 0, burnDmg: 0, shield: 0, cauterized: 0, swapPenalty: 0, firstStrike: !!mods.firstStrike, lifeUsed: false,
-    size: 1, shrunk: 0, grown: 0,
+    size: 1, shrunk: 0, grown: 0, buffs: 0,
+    rage: 0, poison: null, doom: null, history: [],
   };
+}
+
+/* ---- mecânicas dos Inéditos */
+
+/* Tem algum efeito ruim que uma limpeza tiraria? */
+const ailing = u => !!(u.burn || u.poison || u.doom || u.weakened || u.printer);
+
+function cleanse(side, u) {
+  if (!ailing(u)) return;
+  const f = arena.fighters[side];
+  if (u.printer) arena.removePrinter(side);
+  Object.assign(u, { burn: 0, burnDmg: 0, poison: null, doom: null, weakened: 0, printer: null });
+  if (f) { f.burning = false; f.poisoned = false; }
+  arena.popText(side, 'Limpo! ✨', 'info');
+  log(`<b>${u.char.name}</b> se livrou dos efeitos ruins.`);
+}
+
+/* Veneno: cada dose soma dano por turno e renova a duração. */
+function addPoison(side, u, stacks) {
+  u.poison = { stacks: Math.min(RULES.poisonMax, (u.poison?.stacks || 0) + stacks), turns: RULES.poisonTurns };
+  const f = arena.fighters[side];
+  if (f) f.poisoned = true;
+  arena.popText(side, `Veneno ×${u.poison.stacks} 🧪`, 'warn');
+  log(`<b>${u.char.name}</b> está com ${u.poison.stacks} ${u.poison.stacks > 1 ? 'doses' : 'dose'} de veneno.`);
+}
+
+/* Fúria: enche ao levar dano; cheia, o próximo ataque é crítico e mais forte. */
+function gainRage(side, u, dealt) {
+  if (u.char.boss || u.hp <= 0 || u.rage >= 100) return;
+  u.rage = Math.min(100, u.rage + (dealt / u.maxHp) * RULES.rageGain * (1 + (u.mods.rage || 0)));
+  if (u.rage < 100) return;
+  arena.fighters[side]?.setFury(true);
+  arena.popText(side, 'FÚRIA! 😡', 'crit');
+  log(`<b>${u.char.name}</b> entrou em <b>Fúria</b>: o próximo ataque é crítico.`);
+}
+
+function spendRage(side, u) {
+  if (u.rage < 100) return;
+  u.rage = 0;
+  arena.fighters[side]?.setFury(false);
+}
+
+/* Ação extra no mesmo turno (Sem Freio, Hora Extra, Cronômetro). */
+function extraAction(side, done) {
+  const u = game.players[side].unit, foe = game.players[1 - side].unit;
+  if (done >= RULES.extraTurnMax || !u?.mods.extraTurn || u.hp <= 0 || !foe || foe.hp <= 0) return false;
+  if (rng() >= u.mods.extraTurn) return false;
+  sfx('turn');
+  arena.popText(side, 'Age de novo! ⏩', 'super');
+  log(`<b>${u.char.name}</b> foi rápido e vai agir de novo!`);
+  return true;
+}
+
+/* Garantia Vencida: quem cai explode em cima do adversário, mas não derruba. */
+async function revenge(side, u, run) {
+  const foe = game.players[1 - side].unit;
+  if (!u.mods.revenge || !foe || foe.hp <= 1) return;
+  const f = arena.fighters[side], tf = arena.fighters[1 - side];
+  if (f) arena.explode(f.chest(), { scale: 1.3 });
+  if (tf) arena.explode(tf.chest(), { scale: 1 });
+  const dealt = hurtUnit(1 - side, foe, Math.min(u.mods.revenge, foe.hp - 1));
+  arena.popText(1 - side, `-${dealt} 💥`, 'crit');
+  arena.hurt(1 - side, 1.2);
+  log(`<b>${u.char.name}</b> explodiu ao cair e causou ${dealt} em <b>${foe.char.name}</b>.`);
+  renderHUD();
+  await wait(500); check(run);
 }
 
 const costOf = (u, a) => (!a.cost ? 0 : Math.max(1, a.cost - (u.mods.discount || 0)));
@@ -804,7 +900,9 @@ function damage(att, def, ability, { shielded = false, random = true } = {}) {
   if (att.firstStrike) mult *= 2;
   if (att.swapPenalty) mult *= 1 - att.swapPenalty; // acabou de entrar trocado
   if (att.weakened) mult *= 1 - att.weakened; // levou a onda do EconoGui
-  const critChance = RULES.critChance + (m.crit || 0);
+  const raging = att.rage >= 100;
+  if (raging) mult *= 1 + RULES.rageDmg;
+  const critChance = raging ? 1 : RULES.critChance + (m.crit || 0);
   const critMult = RULES.critMult + (m.critMult || 0);
   const crit = random && rng() < critChance;
   const doubled = random && rng() < (m.double || 0);
@@ -827,6 +925,7 @@ function hurtUnit(side, unit, amount) {
     log(`O <b>Gato de Sete Vidas</b> salvou <b>${unit.char.name}</b>!`);
   }
   unit.hp -= dmg;
+  gainRage(side, unit, dmg);
   return dmg;
 }
 
@@ -987,6 +1086,7 @@ async function summonFor(side, run, forced = null) {
   renderHUD();
   await arena.summon(side, c); check(run);
   if (u.size !== 1) arena.fighters[side]?.setSize(u.size, 400);
+  if (u.rage >= 100) arena.fighters[side]?.setFury(true); // a Fúria espera no banco
   arena.popText(side, c.title, 'info');
   if (u.mods.startShield || p.pendingShield) {
     p.pendingShield = false;
@@ -1020,6 +1120,17 @@ async function takeTurn(side, run) {
   await wait(450); check(run);
   if (await upkeep(side, u, f, run) !== 'ok') return;
 
+  for (let n = 0; ; n++) {
+    if (await chooseAndAct(side, run) === 'swapped') return;
+    if (!extraAction(side, n)) return;
+    await wait(650); check(run);
+  }
+}
+
+/* Uma ação: escolher (jogador, CPU ou amigo) e executar. */
+async function chooseAndAct(side, run) {
+  const p = game.players[side];
+  const u = p.unit;
   let ability;
   if (p.isRemote) {
     setPrompt(`${p.name} está escolhendo um poder…`);
@@ -1029,7 +1140,7 @@ async function takeTurn(side, run) {
     if (msg.swap) {
       if (!p.hand.includes(msg.swap)) throw new Error('Troca inválida recebida do amigo.');
       await swapUnit(side, msg.swap, null, run);
-      return;
+      return 'swapped';
     }
     ability = msg.combo ? availableCombos(side).find(c => c.id === msg.combo) : u.char.abilities[msg.i];
     if (!ability) throw new Error('Poder inválido recebido do amigo.');
@@ -1038,7 +1149,7 @@ async function takeTurn(side, run) {
     await wait(rand(700, 1100)); check(run);
     setPrompt('');
     const swapTo = cpuSwapChoice(side);
-    if (swapTo) { await swapUnit(side, swapTo, null, run); return; }
+    if (swapTo) { await swapUnit(side, swapTo, null, run); return 'swapped'; }
     ability = cpuChoose(side);
   } else {
     for (;;) {
@@ -1050,7 +1161,7 @@ async function takeTurn(side, run) {
       if (!picked) continue; // voltou: escolhe de novo
       if (game.mode === 'online') net.send({ t: 'ability', swap: picked.id });
       await swapUnit(side, picked.id, picked.card, run);
-      return;
+      return 'swapped';
     }
     if (game.mode === 'online') {
       net.send(ability.duo ? { t: 'ability', combo: ability.id } : { t: 'ability', i: u.char.abilities.indexOf(ability) });
@@ -1062,6 +1173,7 @@ async function takeTurn(side, run) {
 /* Início da vez de um lutador: escudo, regeneração, queimadura e atordoamento.
    Devolve 'ok', 'dead' (a queimadura derrubou) ou 'stunned' (perdeu a vez). */
 async function upkeep(side, u, f, run) {
+  u.history = [...u.history, u.hp].slice(-3); // para o Rebobinar
   if (u.shield && --u.shield === 0) {
     f?.setShield(false);
     log(`O escudo de <b>${u.char.name}</b> se desfez.`);
@@ -1085,6 +1197,37 @@ async function upkeep(side, u, f, run) {
     if (f) f.burning = u.burn > 0;
     renderHUD();
     await wait(700); check(run);
+    if (u.hp <= 0) return 'dead';
+  }
+
+  if (u.poison) {
+    const dealt = hurtUnit(side, u, u.poison.stacks * RULES.poisonDmg);
+    if (--u.poison.turns <= 0) { u.poison = null; if (f) f.poisoned = false; }
+    sfx('burn');
+    arena.popText(side, `-${dealt} 🧪`);
+    arena.hurt(side, .4);
+    log(`<b>${u.char.name}</b> sofre ${dealt} de veneno.`);
+    renderHUD();
+    await wait(650); check(run);
+    if (u.hp <= 0) return 'dead';
+  }
+
+  if (u.doom) {
+    u.doom.turns--;
+    if (u.doom.turns > 0) {
+      sfx('tick');
+      arena.popText(side, `⏳ ${u.doom.turns}…`, 'warn');
+    } else {
+      const { dmg } = u.doom;
+      u.doom = null;
+      arena.doomBlast(side);
+      const dealt = hurtUnit(side, u, dmg);
+      arena.popText(side, `-${dealt} ⏳`, 'crit mega');
+      arena.hurt(side, 1.8);
+      log(`A contagem zerou: <b>${u.char.name}</b> sofre ${dealt} de dano.`);
+    }
+    renderHUD();
+    await wait(800); check(run);
     if (u.hp <= 0) return 'dead';
   }
 
@@ -1129,7 +1272,7 @@ async function swapUnit(side, id, cardEl, run) {
   const p = game.players[side];
   const old = p.unit;
   const next = byId(id);
-  Object.assign(old, { stun: 0, burn: 0, burnDmg: 0, shield: 0, cauterized: 0, swapPenalty: 0, weakened: 0, printer: null });
+  Object.assign(old, { stun: 0, burn: 0, burnDmg: 0, shield: 0, cauterized: 0, swapPenalty: 0, weakened: 0, printer: null, poison: null, doom: null });
   arena.removePrinter(side);
   p.benched[old.char.id] = old;
   p.hand.push(old.char.id);
@@ -1190,6 +1333,7 @@ async function actGamble(side, a, run) {
   check(run);
   log(`Conclusão de <b>${u.char.name}</b>: ${GAMBLE_TEXT[outcome]}`);
   u.firstStrike = false; u.swapPenalty = 0; u.weakened = 0;
+  spendRage(side, u);
   if (target.hp <= 0) game.finalBlow = { side, targetSide, ability: { ...a, outcome }, targetChar: target.char, casterChar: u.char };
   renderHUD();
   await wait(650); check(run);
@@ -1223,11 +1367,20 @@ async function act(side, a, run) {
   await arena.play(a, side, targetSide, i => {
     if (run !== game.run) return;
     if (a.kind === 'heal') {
-      const amount = healUnit(side, u, a.power * (1 + (u.mods.healBonus || 0)));
+      // Rebobinar devolve a maior vida dos últimos turnos (o bônus de cura não entra)
+      const want = a.rewind ? Math.max(a.power, Math.max(...u.history, 0) - u.hp) : a.power * (1 + (u.mods.healBonus || 0));
+      if (a.cleanse) cleanse(side, u);
+      const amount = healUnit(side, u, want);
       log(`<b>${u.char.name}</b> recuperou ${amount} de vida.`);
     } else if (a.kind === 'shield') {
       u.shield = 2;
       arena.popText(side, 'Escudo!', 'info');
+    } else if (a.kind === 'buff') {
+      if (u.buffs >= a.max) return;
+      u.buffs++;
+      u.atk += a.atk;
+      arena.popText(side, `+${a.atk} ATK`, 'super');
+      log(`<b>${u.char.name}</b> ganhou +${a.atk} de ATK.`);
     } else {
       if (target.hp <= 0) return;
       const r = damage(u, target, a, { shielded });
@@ -1248,6 +1401,15 @@ async function act(side, a, run) {
         // roubo de vida e espinhos
         const steal = dealt * (u.mods.lifesteal || 0) + (u.mods.hitHeal || 0);
         if (steal >= 1 && u.hp > 0) healUnit(side, u, steal);
+        // Mão Leve: o golpe ainda leva a energia do adversário
+        if (u.mods.pickpocket && rng() < u.mods.pickpocket) {
+          const foe = game.players[targetSide];
+          if (foe.energy > 0 || target.char.boss) {
+            foe.energy = Math.max(0, foe.energy - 1);
+            me.energy = Math.min(RULES.maxEnergy, me.energy + 1);
+            arena.popText(side, '+1✦ 🤏', 'info');
+          }
+        }
         const thorn = Math.round(dealt * (target.mods.thorns || 0));
         if (thorn > 0 && u.hp > 0) {
           hurtUnit(side, u, thorn);
@@ -1264,7 +1426,7 @@ async function act(side, a, run) {
     renderHUD();
   });
   check(run);
-  if (a.kind === 'attack') { u.firstStrike = false; u.swapPenalty = 0; u.weakened = 0; }
+  if (a.kind === 'attack') { u.firstStrike = false; u.swapPenalty = 0; u.weakened = 0; spendRage(side, u); }
   // golpes que também cuidam de quem usou (John Doe)
   if (u.hp > 0 && a.selfHeal) {
     const h = healUnit(side, u, a.selfHeal * (1 + (u.mods.healBonus || 0)));
@@ -1324,6 +1486,14 @@ async function act(side, a, run) {
       target.weakened = fx.amount;
       arena.popText(targetSide, `🌊 −${Math.round(fx.amount * 100)}% no próximo golpe`, 'warn');
       log(`A maré subiu: o próximo golpe de <b>${target.char.name}</b> causa ${Math.round(fx.amount * 100)}% menos dano.`);
+    } else if (fx.type === 'poison') {
+      addPoison(targetSide, target, fx.stacks);
+    } else if (fx.type === 'doom') {
+      // uma contagem por vez: a nova só substitui se for mais forte
+      if (!target.doom || fx.dmg >= target.doom.dmg) target.doom = { turns: fx.turns, dmg: fx.dmg };
+      sfx('tick');
+      arena.popText(targetSide, `⏳ ${target.doom.turns} ${target.doom.turns > 1 ? 'turnos' : 'turno'}`, 'warn');
+      log(`Começou a contagem para <b>${target.char.name}</b>: ${target.doom.dmg} de dano em ${target.doom.turns} ${target.doom.turns > 1 ? 'turnos' : 'turno'}.`);
     } else if (fx.type === 'charge') {
       me.energy = Math.min(RULES.maxEnergy, me.energy + fx.amount);
       arena.popText(side, `+${fx.amount}✦`, 'info');
@@ -1360,13 +1530,15 @@ async function act(side, a, run) {
     arena.popText(targetSide, 'Cauterizado! 🔥', 'warn');
     log(`<b>${u.char.name}</b> cauterizou <b>${target.char.name}</b>: sem cura por ${target.cauterized} turnos.`);
   }
+  // Frasco Duvidoso: qualquer ataque pode envenenar
+  if (landed && target.hp > 0 && targetSide !== side && u.mods.venom && rng() < u.mods.venom) addPoison(targetSide, target, 1);
   // Isqueiro: qualquer ataque pode incendiar
   if (landed && target.hp > 0 && targetSide !== side && !target.burn && !target.mods.burnImmune && rng() < (u.mods.ignite || 0)) {
     target.burn = 3;
     target.burnDmg = 5;
     if (arena.fighters[targetSide]) arena.fighters[targetSide].burning = true;
-    arena.popText(targetSide, 'Isqueiro! 🔥', 'warn');
-    log(`O isqueiro de <b>${u.char.name}</b> pôs fogo em <b>${target.char.name}</b>!`);
+    arena.popText(targetSide, 'Pegou fogo! 🔥', 'warn');
+    log(`<b>${u.char.name}</b> pôs fogo em <b>${target.char.name}</b>!`);
   }
   renderHUD();
   await wait(650); check(run);
@@ -1393,6 +1565,7 @@ async function resolveDeaths(run) {
       renderHUD();
       continue;
     }
+    await revenge(side, u, run);
     p.unit = null;
     p.defeated++;
     log(`<b>${u.char.name}</b> foi derrotado!`);
@@ -1575,11 +1748,15 @@ async function squadTurn(run) {
     p.energy = e.unit.energy;
     renderHUD();
     if (await upkeep(0, e.unit, e.fighter, run) === 'ok') {
-      p.hand = aliveSquad().filter(o => o !== e).map(o => o.unit.char.id); // combos com quem está em campo
-      const ability = await pickAbility(0);
-      check(run);
-      await act(0, ability, run);
-      check(run);
+      for (let n = 0; ; n++) {
+        p.hand = aliveSquad().filter(o => o !== e).map(o => o.unit.char.id); // combos com quem está em campo
+        const ability = await pickAbility(0);
+        check(run);
+        await act(0, ability, run);
+        check(run);
+        if (!extraAction(0, n)) break;
+        await wait(650); check(run);
+      }
     }
     e.unit.energy = p.energy;
     game.active = null;
@@ -1748,6 +1925,7 @@ async function bossDeaths(run) {
       renderHUD();
       continue;
     }
+    await revenge(0, u, run);
     e.dead = true;
     log(`<b>${u.char.name}</b> foi derrotado!`);
     banner(`${u.char.name} caiu!`, 'K.O.');
@@ -1848,6 +2026,7 @@ function setBar(bar, u) {
   bar.querySelector('.hp-text').textContent = u ? `${Math.max(0, u.hp)} / ${u.maxHp}` : '';
   bar.classList.toggle('is-mid', pct <= 50 && pct > 25);
   bar.classList.toggle('is-low', pct <= 25);
+  setRage(bar, u);
 }
 
 function renderBossHUD() {
@@ -1968,11 +2147,14 @@ function cpuChoose(side) {
   const u = p.unit;
   const foe = game.players[1 - side].unit;
   const all = [...u.char.abilities, ...availableCombos(side)];
-  const usable = all.filter(a => costOf(u, a) <= p.energy && !(a.kind === 'heal' && (u.hp >= u.maxHp || u.cauterized)));
+  const usable = all.filter(a => costOf(u, a) <= p.energy && !(a.kind === 'heal' && (u.hp >= u.maxHp || u.cauterized)) && !(a.kind === 'buff' && u.buffs >= a.max));
   const hpPct = u.hp / u.maxHp;
 
   const heal = usable.find(a => a.kind === 'heal');
   if (heal && hpPct < .45 && Math.random() < .85) return heal;
+  if (heal?.cleanse && hpPct < .85 && (u.doom || u.poison?.stacks >= 3) && Math.random() < .6) return heal;
+  const buff = usable.find(a => a.kind === 'buff');
+  if (buff && hpPct > .45 && Math.random() < .4) return buff;
   const shield = usable.find(a => a.kind === 'shield');
   if (shield && !u.shield && hpPct < .75 && Math.random() < .4) return shield;
 
@@ -1991,6 +2173,8 @@ function cpuChoose(side) {
     if (a.effect?.type === 'burn' && !foe.burn) score += a.effect.turns * a.effect.dmg * .8;
     if (a.effect?.type === 'drain') score += a.effect.amount * 3;
     if (a.effect?.type === 'weaken' && !foe.weakened) score += 5;
+    if (a.effect?.type === 'poison') score += Math.min(a.effect.stacks, RULES.poisonMax - (foe.poison?.stacks || 0)) * RULES.poisonDmg * 2;
+    if (a.effect?.type === 'doom' && !foe.doom) score += a.effect.dmg * .7;
     if (a.effect?.type === 'printer') score = foe.printer ? 2 : a.effect.turns * a.effect.dmg * .6;
     if (a.gamble) score = .15 * foe.hp + .2 * damage(u, foe, { ...a, power: a.bigPower }, { random: false }).dmg;
     if (a.selfHeal) score += Math.min(a.selfHeal, u.maxHp - u.hp) * .6;
@@ -2224,6 +2408,9 @@ const TIPS = [
   'Dica: o elemento certo causa 25% a mais de dano.',
   'Dica: se o jogo ficar pesado, o botão ⚙️ troca a qualidade.',
   'Dica: aperte F para ver o FPS.',
+  'Dica: levar dano enche a Fúria. Cheia, o próximo ataque é crítico.',
+  'Dica: veneno acumula até 5 doses. Trocar de carta limpa tudo.',
+  'Dica: apareceu ⏳? Troque de carta ou se limpe antes de zerar.',
   'Dica: a Entidade ATM rouba energia com o Fechamento de Mês.',
 ];
 

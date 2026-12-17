@@ -26,6 +26,9 @@
    elemBonus          vantagem de elemento mais forte e sem desvantagem
    status             +chance de atordoar/queimar; metade da chance de dar ruim
    ignite             chance de queimar o alvo em qualquer ataque
+   extraTurn          chance de agir duas vezes no turno
+   venom              chance de envenenar o alvo em qualquer ataque
+   rage               +% de fúria ganha ao levar dano
    legacy             ao cair, o time ganha energia e o próximo entra com escudo
    ========================================================================== */
 
@@ -49,6 +52,7 @@ export const ITEMS = [
   { id: 'luva', cat: 'atk', icon: '🥊', name: 'Luva de Boxe', desc: 'Ataque básico causa +60% de dano', mods: { basic: .6 } },
   { id: 'lupa', cat: 'atk', icon: '🔍', name: 'Lupa do Code Review', desc: '+40% de dano em inimigos com menos de 35% de vida', mods: { execute: .4 } },
   { id: 'catalisador', cat: 'atk', icon: '💥', name: 'Catalisador Supremo', desc: 'Golpe supremo causa +30% de dano', mods: { ult: .3 } },
+  { id: 'frasco', cat: 'atk', icon: '🧪', name: 'Frasco Duvidoso', desc: 'Todo ataque tem 35% de chance de aplicar 1 dose de veneno', mods: { venom: .35 } },
 
   // ---------------------------------------------------------------- defesa
   { id: 'moletom-extra', cat: 'def', icon: '🧥', name: 'Moletom Extra', desc: '+25 de vida máxima', mods: { hp: 25 } },
@@ -61,6 +65,7 @@ export const ITEMS = [
   { id: 'antivirus', cat: 'def', icon: '🧬', name: 'Antivírus Premium', desc: 'Imune a atordoamento', mods: { stunImmune: true } },
   { id: 'extintor', cat: 'def', icon: '🧯', name: 'Extintor de Bolso', desc: 'Imune a queimadura', mods: { burnImmune: true } },
   { id: 'backup', cat: 'def', icon: '💾', name: 'Backup Completo', desc: '+45 de vida máxima, mas −10% de dano', mods: { hp: 45, dmg: -.1 } },
+  { id: 'panela-pressao', cat: 'def', icon: '😤', name: 'Panela de Pressão', desc: 'A Fúria enche 60% mais rápido quando leva dano', mods: { rage: .6 } },
 
   // ---------------------------------------------------------------- assistência
   { id: 'garrafa', cat: 'sup', icon: '💧', name: 'Garrafa d\'Água', desc: 'Recupera 6 de vida no início de cada turno', mods: { regen: 6 } },
@@ -73,6 +78,7 @@ export const ITEMS = [
   { id: 'isqueiro', cat: 'sup', icon: '🔥', name: 'Isqueiro', desc: 'Todo ataque tem 25% de chance de queimar o alvo', mods: { ignite: .25 } },
   { id: 'sanguessuga', cat: 'sup', icon: '🪱', name: 'Sanguessuga de Estimação', desc: 'Recupera 3 de vida a cada golpe que acerta', mods: { hitHeal: 3 } },
   { id: 'testamento', cat: 'sup', icon: '📜', name: 'Testamento', desc: 'Ao cair, o time ganha +4✦ e o próximo lutador entra com escudo', mods: { legacy: true } },
+  { id: 'cronometro', cat: 'sup', icon: '⏱️', name: 'Cronômetro Adiantado', desc: '12% de chance de agir duas vezes no turno', mods: { extraTurn: .12 } },
 ];
 
 export const itemById = id => ITEMS.find(i => i.id === id);
