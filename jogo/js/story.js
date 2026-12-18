@@ -17,6 +17,7 @@ import { byId, bossById, photoUrl, addStoryCard } from './data.js';
 import { award } from './stats.js';
 import { grantSkin } from './skins.js';
 import { sfx } from './sfx.js';
+import { music } from './music.js';
 
 const KEY = 'duelo-historia';
 const UNLOCK_KEY = 'duelo-historia-chefes';
@@ -265,6 +266,7 @@ export function createStory(g) {
   /* Roda uma lista de passos. Devolve false se o jogador pulou a cena. */
   async function scene(steps) {
     const o = overlay(), my = run;
+    music.play('story');
     o.skipping = false;
     o.skipped = false;
     const box = o.el.querySelector('.cs-box'), title = o.el.querySelector('.cs-title'), seal = o.el.querySelector('.cs-seal');
@@ -279,6 +281,7 @@ export function createStory(g) {
         if (st.fx === 'light') arena.darken(false, 600);
         if (st.fx === 'red') arena.tint('#ff1030', .28, 700);
         if (st.fx === 'clear') arena.tint(null, 0, 700);
+        if (st.fx === 'betray') music.stinger('betray');
         continue;
       }
       if (st.title) {
@@ -771,6 +774,7 @@ export function createStory(g) {
           T(c),
           { text: 'Os sobreviventes chegam exaustos aos portões de obsidiana, com as chaves para selar a saída de Onyx.' },
           { fx: 'flash', color: '#ffd84a' },
+          { fx: 'betray' },
           { text: 'Alguém por trás arranca o artefato das suas mãos.' },
           { s: t, text: 'Vocês querem salvar a arena? Pra quê? Pra voltar a trabalhar pro Paulo e tomar deploy na sexta?' },
           { s: t, text: 'Onyx me prometeu o monopólio do que sobrar. Melhor governador das cinzas do que funcionário da história de vocês.' },
@@ -1032,6 +1036,7 @@ export function createStory(g) {
     document.querySelectorAll('.screen').forEach(x => { x.hidden = true; });
     $('#screen-title').hidden = true;
     render();
+    music.play('menu');
     $('#screen-story').hidden = false;
     if (g.auto()) setTimeout(() => $('#story-go').click(), 150);
   }

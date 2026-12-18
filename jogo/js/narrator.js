@@ -3,7 +3,7 @@
    ligar (botão 🎙️), a voz do navegador lendo os supremos em português.
    ========================================================================== */
 
-import { sfx } from './sfx.js';
+import { sfx, duck } from './sfx.js';
 
 const KEY = 'duelo-voz';
 let voiceOn = false;
@@ -26,6 +26,7 @@ export function speak(text, { rate = 1.08, pitch = .75 } = {}) {
     const voice = speechSynthesis.getVoices().find(v => v.lang.replace('_', '-').toLowerCase().startsWith('pt-br'));
     if (voice) u.voice = voice;
     speechSynthesis.speak(u);
+    duck(.32, Math.min(3, .4 + text.length * .06), .6); // a música abaixa enquanto o narrador fala
   } catch { /* navegador sem voz */ }
 }
 

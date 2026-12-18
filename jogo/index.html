@@ -321,6 +321,7 @@
     </div>
 
     <div class="emotes" id="emotes" aria-label="Emotes"></div>
+    <div class="stances" id="stances" aria-label="Posturas" hidden></div>
     <p class="spectator" id="spectator" hidden>👁 Assistindo ao vivo</p>
 
     <div class="bottom">
@@ -404,7 +405,9 @@
     </div>
   </section>
 
-  <button class="mute" id="mute" type="button" aria-pressed="false" title="Som">🔊</button>
+  <button class="mute" id="mute-sfx" type="button" aria-pressed="false" title="Efeitos sonoros" aria-label="Efeitos sonoros">🔊</button>
+  <button class="mute mute-music" id="mute-music" type="button" aria-pressed="false" title="Música" aria-label="Música">🎵</button>
+  <div class="vol-pop" id="vol-pop" hidden><b>Volume</b><input type="range" min="0" max="100" step="1" aria-label="Volume"></div>
   <button class="voice" id="voice" type="button" aria-pressed="false" aria-label="Narrador com voz">🎙️</button>
   <button class="quality" id="quality" type="button" title="Qualidade gráfica (clique para trocar)">⚙️ <span id="quality-label">Auto</span></button>
   <div class="fps" id="fps" hidden></div>

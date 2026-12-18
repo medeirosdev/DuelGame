@@ -62,6 +62,29 @@ O Final Verdadeiro dá o título **⚫ Sobrevivente do Celestial**, a variante *
 
 O Onyx e o ParçaOS são criações deste jogo: o modelo 3D, os golpes e as falas foram feitos do zero.
 
+## Posturas
+
+Cada carta em campo tem uma postura, escolhida no painel **Postura** do canto esquerdo, ao lado dos emotes. A primeira troca do turno é grátis, a segunda custa 1✦, e trocar não gasta a sua ação. Toda carta começa em ⚖️ Equilibrado.
+
+| Postura | Efeito |
+|---|---|
+| ⚔️ Ataque | +20% de dano e +10% de crítico, mas recebe +15% |
+| 🛡️ Defesa | −25% de dano recebido e +3 de DEF, mas causa −15%. Cada golpe bloqueado dá energia |
+| 🪞 Reflexão | Devolve 25% do dano recebido, +1✦ por turno e por golpe sofrido (até 2) |
+| ⚖️ Equilibrado | +8% de dano, −8% recebido, +5% de crítico e de esquiva, +1✦ a cada 2 turnos |
+
+**A roda:** Ataque quebra Defesa (+25% e ignora a DEF), Defesa anula Reflexão, Reflexão pune Ataque (reflexo dobrado e rouba energia) e Equilibrado leva vantagem leve sobre Ataque e Reflexão. Passe o mouse num botão para ver se ele ganha ou perde do rival: o ponto fica verde, vermelho ou cinza.
+
+**Posturas especiais:** Leo-San, Astra, João, Tique, Floquinho, Tuba, John Doe, John Doe Corrompido e a Entidade ATM têm posturas próprias (borda dourada no painel). Depois de sair de uma, ela espera 2 turnos. Os chefões anunciam a postura num letreiro, a CPU e os bots também trocam, e no 2x2 cada carta tem a sua. O boneco 3D muda de pose e ganha um anel colorido no chão.
+
+## Áudio
+
+Toda a trilha e todos os efeitos são sintetizados na hora com Web Audio, sem nenhum arquivo de som.
+
+- **Trilha dinâmica:** menu (92 BPM), duelo (118), clutch quando sobra só uma carta (142, entra no mesmo compasso), chefão (155, com versão glitch para o Bug e órgão celestial para o Exaltado) e Modo História (76, com um acorde na traição). As trocas fazem crossfade.
+- **Efeitos:** som vem do lado de quem age, há eco nos golpes grandes, cada elemento tem a sua camada no impacto e o crítico tem subgrave. A música abaixa quando o narrador fala, e o replay do golpe final soa abafado.
+- **Controles:** 🎵 liga e desliga a música e 🔊 os efeitos, cada um por conta própria. Segure o botão (ou clique com o botão direito) para ajustar o volume. O jogo lembra a escolha.
+
 ## Extras
 
 - **Emotes:** 4 botões no canto esquerdo. O boneco faz a pose em 3D e, no online, o outro lado vê.
@@ -268,7 +291,8 @@ Os itens ficam em `js/items.js`. Para criar um novo, copie uma entrada e combine
 - `js/stats.js`: Hall da Fama e títulos. `js/narrator.js`: narração. `js/emotes.js`: emotes. `js/photo.js`: modo foto.
 - `js/net.js`: conexão do X1 online e o sorteio com semente compartilhada.
 - `server.js`: servidor (arquivos, salas e túnel público).
-- `js/sfx.js`: sons sintetizados com Web Audio (nenhum arquivo de áudio).
+- `js/sfx.js`: efeitos sintetizados com Web Audio (nenhum arquivo de áudio). `js/music.js`: a trilha dinâmica.
+- `js/stances.js`: as posturas, a roda de vantagens e as posturas especiais.
 - `js/util.js`: tweens e texturas de canvas.
 
 O efeito holográfico das cartas (borda cônica, foil e brilho que seguem o mouse) vem do cartão do portfólio do Daniel.

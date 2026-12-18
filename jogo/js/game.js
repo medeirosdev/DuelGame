@@ -4,7 +4,9 @@
 
 import { Arena, wait, setTimeScale, THEMES } from './arena.js';
 import { CHARACTERS, BOSSES, ELEMENTS, BEATS, RULES, TEAM_SIZE, COMBOS, baseId, byId, bossById, photoUrl, artReady, customCards } from './data.js';
-import { sfx, unlockAudio, isMuted, setMuted } from './sfx.js';
+import { sfx, unlockAudio, soundSide, hitSound, panOf, setUnderwater, audioState, setSfxMuted, setMusicMuted, setSfxVolume, setMusicVolume, onAudioChange } from './sfx.js';
+import { music } from './music.js';
+import { stancesOf, stanceOf, relation, relationLabel, clash } from './stances.js';
 import { ITEMS, CATEGORIES, MAX_ITEMS, itemById, aggregateMods, addMods, randomLoadout } from './items.js';
 import { CARD_RULES, CARD_KINDS, RARITY, CARDS, cardById, drawCard } from './cards.js';
 import { Net, seededRandom } from './net.js';
@@ -254,6 +256,7 @@ async function cutin(side, unit, ability) {
   el.classList.remove('show');
   void el.offsetWidth;
   el.classList.add('show');
+  sfx('cutin');
   sfx('charge');
   speak(`${unit.char.name}. ${ability.name}!`);
   await wait(1500);
@@ -315,6 +318,7 @@ function leaveBattle() {
 }
 
 function showMenu() {
+  music.play('menu');
   leaveBattle();
   duo.leaveRoom();
   modes.leaveRoom();
@@ -680,9 +684,12 @@ function buildPanel(side) {
     <div class="pp-deck"></div>`;
 }
 
-function statusHTML(u) {
+function statusHTML(u, foe = foeOf(u)) {
   if (!u) return '';
   const st = [];
+  const s = stanceNow(u);
+  const rel = foe ? relationLabel(s, stanceNow(foe)) : null;
+  st.push(`<span class="status stance${s.special ? ' is-special' : ''}" style="--c:${s.color}" title="${s.name}: ${s.desc}${rel ? ` · ${rel.text} contra ${stanceNow(foe).name}` : ''}">${s.icon} ${s.name}</span>`);
   if (u.stun) st.push('<span class="status stun">💫 Atordoado</span>');
   if (u.frozen) st.push(`<span class="status ice" title="Perde a vez. Quem acertar quebra o gelo e causa +${Math.round((RULES.shatter - 1) * 100)}%">❄️ Congelado</span>`);
   if (u.barrier) st.push(`<span class="status shield" title="Blindagem: some antes da vida">🧱 ${u.barrier}</span>`);
@@ -704,7 +711,19 @@ function statusHTML(u) {
   return st.join('');
 }
 
+/* O anel e a pose de cada boneco seguem a postura da carta dele. */
+function syncStanceLooks() {
+  const pairs = [];
+  if (game.mode === 'boss') { for (const e of game.squad || []) if (!e.dead) pairs.push([e.fighter, e.unit]); pairs.push([arena.fighters[1], game.boss]); }
+  else if (game.mode === 'duo') pairs.push(...(duo.stancePairs?.() || []));
+  else if (game.players) for (const side of [0, 1]) pairs.push([arena.fighters[side], game.players[side]?.unit]);
+  for (const [f, u] of pairs) if (f && u && f.stanceId !== u.stance) f.setStance?.(stanceNow(u), true);
+}
+
 function renderHUD() {
+  renderStances();
+  syncStanceLooks();
+  updateMusic();
   if (game.mode === 'duo') { duo.render(); return; }
   renderDeck();
   if (game.mode === 'boss') { renderBossHUD(); return; }
@@ -749,6 +768,13 @@ function renderHUD() {
   who.style.color = SIDE_COLORS[game.turn];
 }
 
+/* Trilha da luta: aperta (clutch) quando um lado está na última carta. */
+function updateMusic() {
+  if (!game.players || game.over || game.mode === 'boss' || !document.body.classList.contains('in-battle')) return;
+  const clutch = game.mode === 'duo' ? !!duo.clutch?.() : game.players.some(p => p?.unit && p.size != null && p.size - p.defeated <= 1);
+  music.play(clutch ? 'clutch' : 'duel');
+}
+
 /* Barrinha de Fúria embaixo da vida. */
 function setRage(bar, u) {
   bar.style.setProperty('--rage', `${u && !u.char.boss ? Math.min(100, u.rage) : 0}%`);
@@ -780,6 +806,7 @@ function clearBottom() {
   setPrompt('');
   choose = null;
   deckPick = null;
+  stancePick = null;
 }
 
 /* ---------------------------------------------------------------- escolhas do jogador */
@@ -843,7 +870,15 @@ function pickAbility(side, { extras = null, canHeal = false, only = null } = {})
   const u = p.unit;
   return new Promise(done => {
     const box = $('#abilities');
-    const resolve = value => { deckPick = null; renderDeck(); done(value); };
+    const resolve = value => { deckPick = null; stancePick = null; renderDeck(); renderStances(); done(value); };
+    // clicar numa postura do lado esquerdo troca a postura e volta para a escolha
+    stancePick = id => {
+      if (!choose) return;
+      choose = null;
+      box.innerHTML = '';
+      setPrompt('');
+      resolve({ stance: id });
+    };
     // clicar num power-up do canto direito também é uma escolha
     deckPick = i => {
       if (!choose) return;
@@ -854,6 +889,7 @@ function pickAbility(side, { extras = null, canHeal = false, only = null } = {})
       resolve({ card: i });
     };
     renderDeck();
+    renderStances();
     box.innerHTML = '';
     setPrompt(game.mode === 'boss' || game.mode === 'duo' ? `${u.char.name}: escolha um poder` : p.isMe ? 'Escolha um poder' : `${p.name}: escolha um poder`);
     (only || u.char.abilities).forEach((a, i) => {
@@ -1000,8 +1036,196 @@ function makeUnit(c, items = [], tune = null) {
     evade: 0, rage: 0, poison: null, doom: null, history: [],
     frozen: 0, barrier: mods.barrier || 0, boost: null, again: false, streak: 0, airbagUsed: false, bracing: 0,
     squad: null, dealt: 0, healed: 0,
+    // postura (stances.js): começa no Equilibrado
+    stance: 'bal', stanceTurns: 0, stanceSwaps: 0, stanceCool: {}, hitEnergy: 0, blocked: false, firstHitUsed: false,
+    stackAtk: 0, ultStack: 0, focusReady: true,
   };
 }
+
+/* ---------------------------------------------------------------- posturas */
+
+const stanceNow = u => stanceOf(u.char, u.stance);
+
+/* Quem está do outro lado de uma carta agora (para a roda de posturas). */
+function foeOf(u) {
+  if (!u || !game.players) return null;
+  if (game.mode === 'boss') return u === game.boss ? game.players[0]?.unit : game.boss;
+  if (game.mode === 'duo') return null;
+  const side = game.players.findIndex(p => p?.unit === u);
+  return side < 0 ? null : game.players[1 - side]?.unit;
+}
+
+/* De onde sai a energia de uma carta (no time do chefe e no 2x2 cada carta tem a sua). */
+function energyHolder(side, u) {
+  if (game.mode === 'duo') return u;
+  if (game.mode === 'boss' && side === 0) return game.active?.unit === u ? game.players[0] : u;
+  return game.players[side];
+}
+function giveEnergy(side, u, n, tag = '') {
+  const h = energyHolder(side, u);
+  if (!h || n <= 0 || u.char.boss) return 0;
+  const add = Math.min(n, RULES.maxEnergy - (h.energy || 0));
+  if (add <= 0) return 0;
+  h.energy = (h.energy || 0) + add;
+  arena.popText(side, `+${add}✦ ${tag}`.trim(), 'info');
+  return add;
+}
+function takeEnergy(side, u, n) {
+  const h = energyHolder(side, u);
+  if (!h) return 0;
+  const got = u.char.boss ? n : Math.min(n, h.energy || 0);
+  if (!u.char.boss) h.energy -= got;
+  return got;
+}
+
+/* Depois de um golpe que acertou: reflexão, energia, contra-golpe e afins. */
+function stanceAfterHit(side, att, foeSide, def, dealt, a) {
+  if (side === foeSide || !att || !def) return;
+  const sa = stanceNow(att), sd = stanceNow(def), cl = clash(sa, sd);
+  def.firstHitUsed = true;
+  const refl = (sd.reflect || 0) * cl.reflect;
+  if (refl > 0 && dealt > 0 && att.hp > 0) {
+    const back = hurtUnit(side, att, Math.max(1, Math.round(dealt * refl)));
+    if (back > 0) { arena.popText(side, `-${back} 🪞`, 'warn'); sfx('reflectHit', null, { pan: panOf(side) }); }
+    if (cl.reflectEnergy) giveEnergy(foeSide, def, cl.reflectEnergy, '🪞');
+  }
+  if (sd.energyOnHit && !cl.noHitEnergy && def.hitEnergy < (sd.hitCap || 2) && def.hp > 0) { def.hitEnergy++; giveEnergy(foeSide, def, sd.energyOnHit); }
+  if (sd.blockEnergy && dealt >= sd.blockEnergy && !def.blocked && def.hp > 0) { def.blocked = true; giveEnergy(foeSide, def, 1, '🛡️'); }
+  if (sd.counter && att.hp > 0 && def.hp > 0) {
+    const c = hurtUnit(side, att, sd.counter.dmg);
+    if (c > 0) arena.popText(side, `-${c} ${sd.icon}`, 'warn');
+    if (!att.mods.stunImmune && !att.stun && rng() < sd.counter.stun) { att.stun = 1; arena.fighters[side]?.setStunned(true); arena.popText(side, 'Atordoado!', 'warn'); }
+  }
+  if (sd.drainPaid && a?.cost > 0 && takeEnergy(side, att, 1)) giveEnergy(foeSide, def, 1, sd.icon);
+  if (sa.drain && rng() < sa.drain && takeEnergy(foeSide, def, 1)) giveEnergy(side, att, 1, sa.icon);
+  if (sa.lifesteal && dealt > 0 && att.hp > 0) healUnit(side, att, dealt * sa.lifesteal);
+  if (sa.stackAtk) att.stackAtk += sa.stackAtk;
+  if (sa.rageHit) addRage(side, att, sa.rageHit);
+  if (sa.blockHeal && def.hp > 0) def.cauterized = Math.max(def.cauterized, 1);
+}
+
+/* Início da vez: energia, cura e recarga das posturas. */
+function stanceUpkeep(side, u, before) {
+  const s = stanceNow(u);
+  u.hitEnergy = 0; u.blocked = false; u.firstHitUsed = false; u.stanceSwaps = 0;
+  u.focusReady = !u.stun && !u.frozen;
+  u.stanceTurns++;
+  for (const k of Object.keys(u.stanceCool)) if (u.stanceCool[k] > 0) u.stanceCool[k]--;
+  if (s.energyTurn) giveEnergy(side, u, s.energyTurn, s.icon);
+  if (s.energyEvery && u.stanceTurns % s.energyEvery === 0) giveEnergy(side, u, 1, s.icon);
+  if (s.regen && u.hp < u.maxHp && !u.cauterized && !s.noHeal) healUnit(side, u, s.regen);
+  if (s.cleanse) {
+    if (u.burn > 0 && --u.burn === 0 && arena.fighters[side]) arena.fighters[side].burning = false;
+    if (u.poison && --u.poison.turns <= 0) { u.poison = null; if (arena.fighters[side]) arena.fighters[side].poisoned = false; }
+  }
+  if (s.rewind && before != null && before - u.hp > 35) {
+    const h = healUnit(side, u, (before - u.hp) * .3);
+    if (h) log(`<b>${u.char.name}</b> voltou o relógio e recuperou ${h} de vida.`);
+  }
+  if (s.ultStack) u.ultStack += s.ultStack;
+}
+
+/* Troca de postura: a primeira do turno é de graça, a segunda custa 1✦. */
+function stanceCost(u) { return u.stanceSwaps === 0 ? 0 : u.stanceSwaps === 1 ? 1 : null; }
+function canStance(side, u, s) {
+  if (!u || !s || s.id === u.stance || u.stanceCool[s.id] > 0) return false;
+  const cost = stanceCost(u);
+  return cost != null && (energyHolder(side, u)?.energy ?? 0) >= cost;
+}
+
+async function setStance(side, u, id, run, { quiet: silent = false } = {}) {
+  const s = stancesOf(u.char).find(x => x.id === id);
+  if (!canStance(side, u, s)) throw new Error(`Postura inválida: ${id}`);
+  const prev = stanceNow(u), foe = foeOf(u);
+  const cost = stanceCost(u);
+  if (cost) energyHolder(side, u).energy -= cost;
+  if (prev.special && prev.cooldown) u.stanceCool[prev.id] = prev.cooldown;
+  if (prev.stackAtk) u.stackAtk = 0;
+  if (prev.ultStack) u.ultStack = 0;
+  u.stance = s.id;
+  u.stanceTurns = 0;
+  u.stanceSwaps++;
+  u.focusReady = true;
+  if (s.doomStretch && foe?.doom) { foe.doom.turns++; arena.popText(1 - side, '⏳ +1', 'warn'); }
+  arena.fighters[side]?.setStance?.(s);
+  sfx(s.sound, null, { pan: panOf(side) });
+  arena.popText(side, `${s.icon} ${s.name}`, s.special ? 'super' : 'info');
+  if (foe) {
+    const fs = stanceNow(foe);
+    if (relation(s, fs).k === 'win' && relation(prev, fs).k === 'lose') { sfx('stanceBreak', null, { pan: panOf(side) }); arena.popText(side, 'Virou a roda!', 'crit'); }
+  }
+  log(`<b>${u.char.name}</b> entrou na postura ${s.icon} <b>${s.name}</b>${cost ? ` (−${cost}✦)` : ''}.`);
+  if (u.char.boss && !silent) banner(`${u.char.name} assumiu ${s.name}!`, `${s.icon} ${s.desc}`);
+  renderHUD();
+  renderStances();
+  await wait(silent ? 200 : 380); check(run);
+}
+
+/* CPU e chefes: trocam para quem vence a postura do rival (às vezes). */
+const COUNTER = { atk: 'ref', def: 'atk', ref: 'def', bal: 'atk' };
+function cpuStance(side, u = game.players[side]?.unit, foe = foeOf(u)) {
+  if (!u) return null;
+  // Math.random de propósito: a escolha da IA não pode gastar o sorteio sincronizado da rede
+  const R = Math.random;
+  const list = stancesOf(u.char).filter(s => canStance(side, u, s) && stanceCost(u) === 0);
+  if (!list.length) return null;
+  const mine = stanceNow(u);
+  const pickType = type => {
+    const opts = list.filter(s => s.type === type);
+    const special = opts.find(s => s.special);
+    return special && R() < .55 ? special : opts.find(s => !s.special) || special;
+  };
+  if (foe) {
+    const fs = stanceNow(foe), r = relation(mine, fs);
+    if (r.k === 'lose' && R() < .7) return pickType(COUNTER[fs.type])?.id ?? null;
+    if (r.k === 'neutral' && R() < .3) return pickType(COUNTER[fs.type])?.id ?? null;
+  }
+  if (u.hp / u.maxHp < .3 && mine.type !== 'def' && R() < .4) return pickType('def')?.id ?? null;
+  const special = list.find(s => s.special);
+  if (special && !mine.special && R() < .25) return special.id;
+  return null;
+}
+
+/* Painel de posturas do lado esquerdo. */
+let stancePick = null; // função chamada ao clicar numa postura (só durante a escolha)
+function stanceViewer() {
+  if (!game.players || game.over) return null;
+  if (game.mode === 'boss') return game.active ? { side: 0, u: game.active.unit } : null;
+  if (game.mode === 'duo') return duo.stanceViewer?.() ?? null;
+  const tp = game.turn != null ? game.players[game.turn] : null;
+  const side = tp && !tp.isCPU && !tp.isRemote ? game.turn : game.mySide ?? 0; // no Mesmo PC, quem está jogando
+  const u = game.players[side]?.unit;
+  return u ? { side, u } : null;
+}
+function renderStances() {
+  const box = $('#stances');
+  if (!box) return;
+  const v = document.body.classList.contains('in-battle') ? stanceViewer() : null;
+  box.hidden = !v;
+  if (!v) { box.innerHTML = ''; return; }
+  const { side, u } = v, foe = game.mode === 'duo' ? duo.stanceFoe?.(u) : foeOf(u);
+  const cost = stanceCost(u), now = stanceNow(u);
+  const key = JSON.stringify([u.char.id, u.stance, cost, !!stancePick, foe?.stance, u.stanceCool, energyHolder(side, u)?.energy]);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.innerHTML = `<b class="st-head">Postura</b>`;
+  for (const s of stancesOf(u.char)) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `st-btn${s.special ? ' is-special' : ''}${s.id === now.id ? ' is-on' : ''}`;
+    b.style.setProperty('--c', s.color);
+    const rel = foe ? relationLabel(s, stanceNow(foe)) : null;
+    const cool = u.stanceCool[s.id];
+    const price = s.id === now.id ? 'atual' : cool ? `⏳${cool}` : cost == null ? '—' : cost ? `${cost}✦` : 'grátis';
+    b.innerHTML = `<span class="st-ico">${s.icon}</span><span class="st-name">${s.name}</span><span class="st-cost">${price}</span>${rel ? `<i class="st-rel ${rel.cls}"></i>` : ''}
+      <span class="st-tip"><b>${s.icon} ${s.name}</b>${s.special ? ` <em>conta como ${({ atk: 'Ataque', def: 'Defesa', ref: 'Reflexão', bal: 'Equilibrado' })[s.type]}</em>` : ''}<br>${s.desc}${rel ? `<br><strong class="${rel.cls}">${rel.text}</strong> contra ${stanceNow(foe).icon} ${stanceNow(foe).name}` : ''}</span>`;
+    b.disabled = !stancePick || !canStance(side, u, s);
+    b.addEventListener('pointerenter', () => { if (!b.disabled) sfx('hover'); });
+    b.addEventListener('click', () => { if (!b.disabled) stancePick?.(s.id); });
+    box.append(b);
+  }
+}
+
 
 /* ---- mecânicas dos Inéditos */
 
@@ -1038,6 +1262,7 @@ function addRage(side, u, amount) {
   u.rage = Math.min(100, u.rage + amount);
   if (u.rage < 100) return;
   arena.fighters[side]?.setFury(true);
+  sfx('furyFull');
   arena.popText(side, 'FÚRIA! 😡', 'crit');
   log(`<b>${u.char.name}</b> entrou em <b>Fúria</b>: o próximo ataque é crítico.`);
 }
@@ -1375,7 +1600,7 @@ function extraAction(side, done) {
   const u = game.players[side].unit, foe = game.players[1 - side].unit;
   if (!u || u.hp <= 0 || !foe || foe.hp <= 0) return false;
   if (u.again) u.again = false; // carta Só Mais Uma
-  else if (done >= RULES.extraTurnMax || !u.mods.extraTurn || rng() >= u.mods.extraTurn) return false;
+  else if (done >= RULES.extraTurnMax || !(u.mods.extraTurn || stanceNow(u).extraTurn) || rng() >= (u.mods.extraTurn || 0) + (stanceNow(u).extraTurn || 0)) return false;
   sfx('turn');
   arena.popText(side, 'Age de novo! ⏩', 'super');
   log(`<b>${u.char.name}</b> foi rápido e vai agir de novo!`);
@@ -1433,10 +1658,23 @@ function damage(att, def, ability, { shielded = false, random = true } = {}) {
   const m = att.mods, dm = def.mods;
   const hits = ability.hits || 1;
   const boost = att.boost || {};
-  const pierce = Math.min(1, (m.pierce || 0) + (boost.pierce || 0) + (ability.pierce || 0));
-  const base = Math.max(2, ability.power * att.atk / 12 - def.def * .6 * (1 - pierce) / hits) + (boost.flat || 0) / hits;
+  // posturas: as duas cartas e o confronto da roda
+  const sa = stanceNow(att), sd = stanceNow(def), cl = att === def ? clash(sa, sa) : clash(sa, sd);
+  const defBonus = !cl.ignoreDef;
+  const pierce = Math.min(1, (m.pierce || 0) + (boost.pierce || 0) + (ability.pierce || 0) + (sa.pierce || 0));
+  const base = Math.max(2, ability.power * (att.atk + (att.stackAtk || 0)) / 12 - (def.def + (defBonus ? sd.def || 0 : 0)) * .6 * (1 - pierce) / hits) + (boost.flat || 0) / hits;
   const eff = elementMult(att, def);
   let mult = 1 + (m.dmg || 0) + aura(att, 'teamDmg');
+  if (att !== def) {
+    mult *= (1 + (sa.dealt || 0)) * cl.dmg;
+    if (defBonus || sd.type !== 'def') mult *= 1 + (sd.taken || 0);
+    if (sa.focus && att.focusReady) mult *= 1 + sa.focus;
+    if (sa.lowHp && def.hp / def.maxHp < sa.lowHp.below) mult *= 1 + sa.lowHp.dmg;
+    if (sa.vsElite && ['rei', 'lenda', 'mitico'].includes(def.char.element)) mult *= 1 + sa.vsElite;
+    if (sa.lateDmg && (game.mode === 'boss' ? game.turnCount : Math.ceil(game.turnCount / 2)) >= sa.lateDmg.from) mult *= 1 + sa.lateDmg.dmg;
+    if (ability.ult && att.ultStack) mult *= 1 + att.ultStack;
+    if (sd.firstHit && !def.firstHitUsed) mult *= 1 - sd.firstHit;
+  }
   mult *= 1 + (boost.dmg || 0);
   if (m.grudge) mult *= 1 + m.grudge * (1 - att.hp / att.maxHp);
   if (m.streak) mult *= 1 + Math.min(RULES.streakMax, m.streak * att.streak);
@@ -1457,17 +1695,17 @@ function damage(att, def, ability, { shielded = false, random = true } = {}) {
   if (att.weakened) mult *= 1 - att.weakened; // levou a onda do EconoGui
   const raging = att.rage >= 100;
   if (raging) mult *= 1 + RULES.rageDmg;
-  const critChance = raging ? 1 : RULES.critChance + (m.crit || 0) + (boost.crit || 0);
+  const critChance = raging ? 1 : RULES.critChance + (m.crit || 0) + (boost.crit || 0) + (sa.crit || 0);
   const critMult = RULES.critMult + (m.critMult || 0);
   const crit = random && rng() < critChance;
   const doubled = random && rng() < (m.double || 0);
   // ninguém escapa do caçador; cauterizado também não esquiva
-  const dodged = random && att !== def && !hunting(att, def) && !def.cauterized && rng() < (dm.dodge || 0) + (game.event?.dodge || 0);
+  const dodged = random && att !== def && !hunting(att, def) && !def.cauterized && rng() < (sd.noDodge ? 0 : dm.dodge || 0) + (sd.dodge || 0) + (game.event?.dodge || 0);
   let dmg = base * eff * mult * (1 - Math.min(.75, (dm.reduction || 0) + aura(def, 'teamRed')));
   if (def.bracing) dmg *= def.bracing; // dando cobertura
   dmg *= random ? roll(.9, 1.1) * (crit ? critMult : 1) * (doubled ? 2 : 1)
-    : (1 + critChance * (critMult - 1)) * (1 + (m.double || 0)) * (1 - (dm.dodge || 0));
-  if (shielded) dmg *= RULES.shieldFactor;
+    : (1 + critChance * (critMult - 1)) * (1 + (m.double || 0)) * (1 - (sd.noDodge ? 0 : dm.dodge || 0) - (sd.dodge || 0));
+  if (shielded && !sa.ignoreShield) dmg *= RULES.shieldFactor;
   return { dmg: dodged ? 0 : Math.max(1, Math.round(dmg)), crit, eff, doubled, dodged };
 }
 
@@ -1498,6 +1736,7 @@ function hurtUnit(side, unit, amount) {
 
 function healUnit(side, unit, amount) {
   if (unit.cauterized > 0) { arena.popText(side, 'Cauterizado! 🔥', 'warn'); return 0; }
+  if (stanceNow(unit).noHeal) { arena.popText(side, 'Sem cura ☀️', 'warn'); return 0; }
   const h = Math.min(Math.round(amount * (game.event?.heal ?? 1) * (game.mod?.heal ?? 1)), unit.maxHp - unit.hp);
   if (h > 0) { unit.hp += h; arena.popText(side, `+${h}`, 'heal'); }
   return h;
@@ -1550,6 +1789,7 @@ function beginBattle(mode, { seed = null, ...extra } = {}) {
   $('#quit').hidden = false;
   document.body.classList.add('in-battle');
   document.body.classList.toggle('boss-mode', mode === 'boss');
+  music.play(mode === 'boss' ? 'boss' : 'duel');
   return run;
 }
 
@@ -1883,8 +2123,9 @@ async function chooseAndAct(side, run) {
     setPrompt(`${p.name} está escolhendo um poder…`);
     let msg = await hear('ability', p);
     check(run);
-    while (msg?.card != null) {
-      await playPowerCard(side, p.deck, msg.card, run);
+    while (msg?.card != null || msg?.stance) {
+      if (msg.stance) await setStance(side, u, msg.stance, run);
+      else await playPowerCard(side, p.deck, msg.card, run);
       msg = await hear('ability', p);
       check(run);
     }
@@ -1910,6 +2151,8 @@ async function chooseAndAct(side, run) {
     setPrompt('');
     const swapTo = cpuSwapChoice(side);
     if (swapTo) { tell(p, { t: 'ability', swap: swapTo }); await swapUnit(side, swapTo, null, run); return 'swapped'; }
+    const pose = cpuStance(side);
+    if (pose) { tell(p, { t: 'ability', stance: pose }); await setStance(side, u, pose, run); }
     for (let i; (i = cpuCard(p.deck, u, game.players[1 - side].unit, p.energy)) >= 0;) { tell(p, { t: 'ability', card: i }); await playPowerCard(side, p.deck, i, run); }
     if (game.box && Math.random() < .45) { tell(p, { t: 'ability', box: true }); await openBox(side, run); return 'acted'; }
     ability = cpuChoose(side);
@@ -1918,6 +2161,11 @@ async function chooseAndAct(side, run) {
     for (;;) {
       const choice = await inTime(pickAbility(side));
       check(run);
+      if (choice.stance) {
+        tell(p, { t: 'ability', stance: choice.stance });
+        await setStance(side, u, choice.stance, run);
+        continue;
+      }
       if (choice.card != null) {
         tell(p, { t: 'ability', card: choice.card });
         await playPowerCard(side, p.deck, choice.card, run);
@@ -1940,6 +2188,7 @@ async function chooseAndAct(side, run) {
 /* Início da vez de um lutador: escudo, regeneração, queimadura e atordoamento.
    Devolve 'ok', 'dead' (a queimadura derrubou) ou 'stunned' (perdeu a vez). */
 async function upkeep(side, u, f, run) {
+  stanceUpkeep(side, u, u.history.at(-1));
   u.history = [...u.history, u.hp].slice(-3); // para o Rebobinar
   if (u.shield && --u.shield === 0) {
     f?.setShield(false);
@@ -1948,7 +2197,7 @@ async function upkeep(side, u, f, run) {
   if (u.evade && --u.evade === 0) log(`<b>${u.char.name}</b> soltou o gancho.`);
   const cauterized = u.cauterized > 0;
   if (cauterized) u.cauterized--;
-  if (u.mods.regen && u.hp < u.maxHp && !cauterized) {
+  if (u.mods.regen && u.hp < u.maxHp && !cauterized && !stanceNow(u).noRegen) {
     const h = healUnit(side, u, u.mods.regen);
     log(`<b>${u.char.name}</b> bebeu água e recuperou ${h} de vida.`);
     renderHUD();
@@ -1976,7 +2225,7 @@ async function upkeep(side, u, f, run) {
   if (u.poison) {
     const dealt = hurtUnit(side, u, u.poison.stacks * RULES.poisonDmg);
     if (--u.poison.turns <= 0) { u.poison = null; if (f) f.poisoned = false; }
-    sfx('burn');
+    sfx('poisonTick', null, { pan: panOf(side) });
     arena.popText(side, `-${dealt} 🧪`);
     arena.hurt(side, .4);
     log(`<b>${u.char.name}</b> sofre ${dealt} de veneno.`);
@@ -1988,7 +2237,7 @@ async function upkeep(side, u, f, run) {
   if (u.doom) {
     u.doom.turns--;
     if (u.doom.turns > 0) {
-      sfx('tick');
+      sfx('doomTick', u.doom.turns, { pan: panOf(side) });
       arena.popText(side, `⏳ ${u.doom.turns}…`, 'warn');
     } else {
       const { dmg } = u.doom;
@@ -2137,6 +2386,7 @@ async function act(side, a, run, { ally = null, free = false } = {}) {
     if (a.cost === 0) me.energy = Math.min(RULES.maxEnergy, me.energy + RULES.basicRefund + (u.mods.basicCharge || 0));
   }
   renderHUD();
+  soundSide(side);
   log(`<b>${u.char.name}</b> usou <b>${a.name}</b>.`);
   if (a.ult) { await cutin(side, u, a); check(run); }
   else arena.popText(side, a.name, 'info');
@@ -2225,7 +2475,8 @@ async function act(side, a, run, { ally = null, free = false } = {}) {
       landed = true;
       const last = i === hits - 1;
       arena.popText(targetSide, `-${r.dmg}`, a.ult && last ? 'crit mega' : r.crit || r.doubled ? 'crit' : '');
-      if (r.crit) { sfx('crit'); arena.popText(targetSide, 'Crítico!', 'super'); }
+      if (r.crit) { sfx('crit', null, { pan: panOf(targetSide) }); arena.popText(targetSide, 'Crítico!', 'super'); }
+      stanceAfterHit(side, u, targetSide, target, dealt, a);
       if (r.doubled) arena.popText(targetSide, 'Dano em dobro! 🪞', 'super');
       if (targetSide !== side) {
         // roubo de vida e espinhos
@@ -2249,7 +2500,7 @@ async function act(side, a, run, { ally = null, free = false } = {}) {
       }
       if (i === 0 && r.eff > 1) arena.popText(targetSide, 'Super efetivo!', 'super');
       if (i === 0 && r.eff < 1) arena.popText(targetSide, 'Pouco efetivo…', 'info');
-      sfx('hit');
+      hitSound(u.char.element, { pan: panOf(targetSide) });
       // golpes supremos e críticos arremessam o alvo longe
       arena.hurt(targetSide, a.ult && last ? 2.6 : r.crit ? 1.5 : 1);
     }
@@ -2263,7 +2514,7 @@ async function act(side, a, run, { ally = null, free = false } = {}) {
   if (evaded) target.evade = 0;
   const boosted = a.kind === 'attack' ? u.boost?.on : null;
   u.streak = landed && targetSide !== side ? u.streak + 1 : 0;
-  if (a.kind === 'attack') { u.boost = null; u.firstStrike = false; u.swapPenalty = 0; u.weakened = 0; spendRage(side, u); }
+  if (a.kind === 'attack') { u.boost = null; u.firstStrike = false; u.swapPenalty = 0; u.weakened = 0; u.focusReady = false; spendRage(side, u); if (a.ult) u.ultStack = 0; }
   // golpes que também cuidam de quem usou (John Doe)
   if (u.hp > 0 && a.selfHeal) {
     const h = healUnit(side, u, a.selfHeal * (1 + (u.mods.healBonus || 0)));
@@ -2284,6 +2535,8 @@ async function act(side, a, run, { ally = null, free = false } = {}) {
   if (shielded) {
     target.shield = 0;
     arena.fighters[targetSide]?.setShield(false);
+    sfx('shieldBreak', null, { pan: panOf(targetSide) });
+    if (stanceNow(u).shieldEnergy) giveEnergy(side, u, 1, '🩸');
     log(`O escudo de <b>${target.char.name}</b> quebrou.`);
   }
   if (landed && target.hp > 0 && a.effect) {
@@ -2523,6 +2776,8 @@ function celebrateTitles(list) {
    no sorteio, então fechar a aba no meio da animação não perde nada. */
 async function endScreen({ won, eyebrow, title, sub, again, chest }, run) {
   $('#quit').hidden = true;
+  music.play('menu');
+  renderStances();
   const owned = collection();
   const loot = rollChest(chest);
   addCards(loot.cards.map(c => c.id));
@@ -2619,6 +2874,7 @@ async function startBoss(bossId) {
    roundLimit: o chefe se rende depois de N turnos (duelo de honra). */
 async function bossBattle(run, { bossId, theme: themeId, team, loadout, outfit = {}, cards = [], mod = null, tune = null, squadTune = null, story = false, roundLimit = 0, intro = null }) {
   const bossChar = typeof bossId === 'object' ? bossId : bossById(bossId);
+  music.play('boss', { variant: bossChar.id === 'bug' ? 'glitch' : null });
   const theme = arena.setTheme(themeId);
   game.mod = mod;
   track.begin();
@@ -2789,8 +3045,9 @@ async function squadTurn(run) {
         p.hand = aliveSquad().filter(o => o !== e).map(o => o.unit.char.id); // combos com quem está em campo
         let ability = await pickAbility(0, squadOptions());
         check(run);
-        while (ability.card != null) {
-          await playPowerCard(0, p.deck, ability.card, run);
+        while (ability.card != null || ability.stance) {
+          if (ability.stance) await setStance(0, e.unit, ability.stance, run);
+          else await playPowerCard(0, p.deck, ability.card, run);
           ability = await pickAbility(0, squadOptions());
           check(run);
         }
@@ -2886,6 +3143,9 @@ async function bossTurn(run) {
   sfx('turn');
   await wait(450); check(run);
   if (await upkeep(1, boss, bf, run) !== 'ok') return;
+  // o chefe lê a postura de quem está na frente e às vezes troca (e anuncia)
+  const pose = Math.random() < .5 ? cpuStance(1, boss) : null;
+  if (pose) { await setStance(1, boss, pose, run); await wait(500); check(run); }
   game.bossCharge++;
   const actions = game.bossActions ?? boss.char.actions ?? 1;
   for (let n = 0; n < actions; n++) {
@@ -2938,6 +3198,7 @@ async function bossAct(a, run) {
 async function bossAoE(a, run) {
   const boss = game.boss;
   log(`<b>${boss.char.name}</b> usou <b>${a.name}</b>.`);
+  soundSide(1);
   if (a.ult) { await cutin(1, boss, a); check(run); }
   else arena.popText(1, a.name, 'info');
   if (a.vfx === 'systemCrash') crashScreen();
@@ -2961,6 +3222,7 @@ async function bossAoE(a, run) {
     arena.popText(0, `-${r.dmg}`, r.crit ? 'crit' : '');
     const thorn = Math.round(dealt * (u.mods.thorns || 0));
     if (thorn > 0) { hurtUnit(1, boss, thorn); arena.popText(1, `-${thorn} 🌵`); }
+    stanceAfterHit(1, boss, 0, u, dealt, a);
     arena.hurt(0, a.ult ? 1.4 : .7);
     renderHUD();
   });
@@ -3075,6 +3337,8 @@ async function bossDeaths(run) {
     banner('FASE CELESTIAL', `${boss.char.name} está invulnerável: sobreviva ${cel.turns} rodadas só se defendendo`);
     log(`<b>${boss.char.name}</b> entrou na fase Celestial: invulnerável por ${cel.turns} rodadas. Se ninguém cair, vem o contra-ataque.`);
     celestialRing(arena, true);
+    music.play('boss', { variant: 'celestial' });
+    sfx('celestial');
     sfx('siren');
     await arena.playAwaken(arena.fighters[1]); check(run);
     await onyxDomain(arena, 'cosmos'); check(run);
@@ -3223,6 +3487,7 @@ async function replayFinalBlow({ side, targetSide, ability, targetChar, casterCh
   $('#replay-title').textContent = `${casterChar.name} · ${ability.name}`;
   $('#replay').hidden = false;
   document.body.classList.add('replaying');
+  setUnderwater(true);
   try {
     await wait(500); check(run);
     await arena.placeFighter(targetSide, targetChar); check(run);
@@ -3244,6 +3509,7 @@ async function replayFinalBlow({ side, targetSide, ability, targetChar, casterCh
     await arena.kill(targetSide);
     check(run);
   } finally {
+    setUnderwater(false);
     setTimeScale(1);
     arena.replayView(null);
     $('#replay').hidden = true;
@@ -3526,7 +3792,7 @@ const duo = createDuo({
   renderRoomArenas: () => { online.arena ??= savedArena(); renderRoomArenas(); },
   roomArena: () => online.arena,
   pickTeam, equipTeam, sleeve: takeSleeve, spendSleeve,
-  makeUnit, focusOn, upkeep, act, extraAction, revenge, healUnit, freezeUnit, ailing, damage, costOf, availableCombos, attackScore,
+  makeUnit, focusOn, upkeep, act, extraAction, revenge, healUnit, freezeUnit, ailing, damage, costOf, availableCombos, attackScore, setStance, cpuStance,
   newDeck, deal, playPowerCard, cpuCard, renderDeck,
   openBox, dropBox, track, celebrateTitles, savedName, narrate, charOf,
   pickAbility, optionButton, clearBottom, setPrompt, setChoose: fn => { choose = fn; }, setBar, statusHTML,
@@ -3598,16 +3864,63 @@ voice.hidden = !canSpeak;
 voice.addEventListener('click', () => { unlockAudio(); setVoice(!isVoiceOn()); syncVoice(); toast(isVoiceOn() ? 'Narrador ligado' : 'Narrador desligado'); speak('Narrador na área!'); });
 syncVoice();
 
-const mute = $('#mute');
-const syncMute = () => {
-  mute.textContent = isMuted() ? '🔇' : '🔊';
-  mute.setAttribute('aria-pressed', String(isMuted()));
+/* Som e música: mudo separado, e o volume aparece ao parar o mouse em cima
+   (ou segurar no celular / clique direito). */
+const muteSfx = $('#mute-sfx'), muteMusic = $('#mute-music'), volPop = $('#vol-pop'), volRange = volPop.querySelector('input');
+let volFor = null, volTimer = 0;
+const syncMute = (st = audioState()) => {
+  muteSfx.textContent = st.sfxMuted ? '🔇' : '🔊';
+  muteSfx.setAttribute('aria-pressed', String(st.sfxMuted));
+  muteSfx.title = st.sfxMuted ? 'Efeitos sonoros desligados' : 'Efeitos sonoros';
+  muteMusic.textContent = '🎵';
+  muteMusic.classList.toggle('is-off', st.musicMuted);
+  muteMusic.setAttribute('aria-pressed', String(st.musicMuted));
+  muteMusic.title = st.musicMuted ? 'Música desligada' : 'Música';
+  if (volFor) volRange.value = Math.round((volFor === 'sfx' ? st.sfxVol : st.musicVol) * 100);
 };
-mute.addEventListener('click', () => { unlockAudio(); setMuted(!isMuted()); syncMute(); });
+function showVolume(which, btn) {
+  volFor = which;
+  const r = btn.getBoundingClientRect();
+  volPop.hidden = false;
+  volPop.querySelector('b').textContent = which === 'sfx' ? '🔊 Efeitos' : '🎵 Música';
+  const below = r.top < innerHeight / 2;
+  volPop.style.left = `${Math.min(innerWidth - 190, Math.max(8, r.left + r.width / 2 - 90))}px`;
+  volPop.style.top = below ? `${r.bottom + 8}px` : '';
+  volPop.style.bottom = below ? '' : `${innerHeight - r.top + 8}px`;
+  syncMute();
+}
+const hideVolume = () => { clearTimeout(volTimer); volTimer = setTimeout(() => { volPop.hidden = true; volFor = null; }, 350); };
+for (const [btn, which] of [[muteSfx, 'sfx'], [muteMusic, 'music']]) {
+  let held = 0, longPress = false;
+  btn.addEventListener('click', () => {
+    if (longPress) { longPress = false; return; }
+    unlockAudio();
+    if (which === 'sfx') setSfxMuted(!audioState().sfxMuted);
+    else setMusicMuted(!audioState().musicMuted);
+  });
+  btn.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') { clearTimeout(volTimer); volTimer = setTimeout(() => showVolume(which, btn), 450); } });
+  btn.addEventListener('pointerleave', hideVolume);
+  btn.addEventListener('contextmenu', e => { e.preventDefault(); clearTimeout(volTimer); showVolume(which, btn); });
+  btn.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') held = setTimeout(() => { longPress = true; showVolume(which, btn); }, 450); });
+  btn.addEventListener('pointerup', () => clearTimeout(held));
+}
+volPop.addEventListener('pointerenter', () => clearTimeout(volTimer));
+volPop.addEventListener('pointerleave', hideVolume);
+volRange.addEventListener('input', () => {
+  unlockAudio();
+  const v = volRange.value / 100;
+  if (volFor === 'sfx') { setSfxVolume(v); if (audioState().sfxMuted && v > 0) setSfxMuted(false); }
+  else if (volFor === 'music') { setMusicVolume(v); if (audioState().musicMuted && v > 0) setMusicMuted(false); }
+});
+volRange.addEventListener('change', () => { if (volFor === 'sfx') sfx('hit'); });
+document.addEventListener('pointerdown', e => { if (!volPop.hidden && !volPop.contains(e.target) && e.target !== muteSfx && e.target !== muteMusic) { volPop.hidden = true; volFor = null; } });
+onAudioChange(syncMute);
 syncMute();
+// a trilha do menu começa no primeiro clique (o navegador só deixa tocar depois disso)
+music.play('menu');
 
 // ?debug expõe a arena no console para testar poderes isolados
-if (new URLSearchParams(location.search).has('debug')) window.duelo = { arena, CHARACTERS, autoplay: AUTO, modes, duo, creator, photo, narrate, story, bossVoice, get game() { return game; } };
+if (new URLSearchParams(location.search).has('debug')) window.duelo = { arena, CHARACTERS, autoplay: AUTO, modes, duo, creator, photo, narrate, story, bossVoice, music, audioState, setStance, stancesOf, get game() { return game; } };
 
 /* ---------------------------------------------------------------- qualidade gráfica */
 

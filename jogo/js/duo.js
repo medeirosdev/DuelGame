@@ -467,6 +467,11 @@ export function createDuo(g) {
       if (card.target === 'ally' && ally && ally !== e) addSync(side, 10);
       return 'again';
     }
+    if (d.k === 'stance') {
+      try { await g.setStance(side, u, d.id, run); } catch (err) { if (err === g.ABORT) throw err; invalid(); }
+      render();
+      return 'again';
+    }
     if (d.k === 'give') {
       if (!ally || ally === e || e.gave) invalid();
       const n = Math.min(DUO.giveMax, u.energy, RULES.maxEnergy - ally.unit.energy);
@@ -700,6 +705,8 @@ export function createDuo(g) {
     if (fallen && seatOf(e).revives > 0 && u.energy >= helpCost(e, DUO.reviveCost) && Math.random() < .8) return { k: 'raise', to: fallen.uid };
     const weakest = [...foes].sort((a, b) => a.unit.hp - b.unit.hp)[0];
     const hurt = [...friends].sort((a, b) => a.unit.hp / a.unit.maxHp - b.unit.hp / b.unit.maxHp)[0];
+    const pose = g.cpuStance(side, u, weakest.unit);
+    if (pose) return { k: 'stance', id: pose };
     const deck = seatOf(e).deck;
     const ci = g.cpuCard(deck, u, weakest.unit, u.energy);
     if (ci >= 0) {
@@ -765,7 +772,8 @@ export function createDuo(g) {
       if (game.sync[side] >= 100) extras.unshift({ tag: 'Sintonia 100%', name: 'Quebradeira Geral', desc: 'O time inteiro bate no mesmo alvo, um atrás do outro.', cost: 0, cls: 'is-ult', color: `var(--side-${side})`, value: { k: 'all' } });
       const c = await g.pickAbility(side, { extras, canHeal: friends.some(o => o.unit.hp < o.unit.maxHp || g.ailing(o.unit)) });
       let d;
-      if (c.card != null) {
+      if (c.stance) d = { k: 'stance', id: c.stance };
+      else if (c.card != null) {
         const card = cardById(seatOf(e).deck.cards[c.card]);
         if (card.target === 'foe') d = await aim(foes, `${card.icon} ${card.name}: em quem?`, { k: 'card', i: c.card });
         else if (card.target === 'ally' && friends.length > 1) d = await aim(friends, `${card.icon} ${card.name}: para quem?`, { k: 'card', i: c.card });
@@ -1017,6 +1025,16 @@ export function createDuo(g) {
 
   return {
     render, backToRoom, isHost, emote,
+    /* Posturas: quem está escolhendo agora (no meu computador), contra quem e os bonecos. */
+    stanceViewer: () => {
+      const game = G(), e = game.active;
+      if (!game.teams) return null;
+      const me = e && !e.dead && mine(e) ? e : entries().find(o => mine(o) && !o.dead);
+      return me ? { side: me.side, u: me.unit } : null;
+    },
+    stanceFoe: u => { const e = entries().find(o => o.unit === u); return e ? alive(1 - e.side)[0]?.unit ?? null : null; },
+    stancePairs: () => (G().teams ? entries().filter(e => !e.dead).map(e => [e.fighter, e.unit]) : []),
+    clutch: () => !!G().teams && [0, 1].some(side => alive(side).length === 1),
     inRoom: () => !!room,
     leaveRoom: () => { room = null; busy = false; },
     /* Minhas cartas de power-up, também na vez dos outros. */

@@ -16,6 +16,21 @@ import { sfx } from './sfx.js';
 import { HeroParts } from './heroes3d.js';
 import { EmoteParts } from './emotes.js';
 import { BugParts } from './stage.js';
+
+/* Anel tracejado da postura (textura compartilhada). */
+let ringTex = null;
+function stanceRingTex() {
+  if (ringTex) return ringTex;
+  ringTex = canvasTexture(256, 256, (g, S) => {
+    const c = S / 2;
+    g.strokeStyle = '#ffffff'; g.lineCap = 'round';
+    g.lineWidth = 10;
+    for (let i = 0; i < 18; i++) { const a = i / 18 * Math.PI * 2; g.beginPath(); g.arc(c, c, 112, a, a + .22); g.stroke(); }
+    g.lineWidth = 3; g.globalAlpha = .6; g.beginPath(); g.arc(c, c, 100, 0, Math.PI * 2); g.stroke();
+  });
+  ringTex.userData.shared = true;
+  return ringTex;
+}
 import { OnyxParts } from './onyx.js';
 import { SkinParts } from './skinparts.js';
 
@@ -1242,7 +1257,13 @@ export class Fighter {
     this.head.rotation.x = THREE.MathUtils.clamp(-recoil * .5 + Math.sin(p * 2.2 - .7) * .022 - run * .16, -.7, .7);
     this.head.rotation.y = Math.sin(p * .7) * .14 - twist * .55; // os olhos ficam no adversário
     this.head.rotation.z = sway * .035;
-    this.body.rotation.y = twist + sway * .025;
+    // pose da postura (vai mudando aos poucos)
+    const sk = this.stanceType;
+    this.stLean = damp(this.stLean || 0, sk === 'atk' ? .13 : sk === 'def' ? -.05 : 0, 6, dt);
+    this.stTurn = damp(this.stTurn || 0, sk === 'ref' ? (this.side ? -.42 : .42) : 0, 6, dt);
+    this.body.rotation.y = twist + sway * .025 + this.stTurn;
+    if (this.stanceRing && sk === 'ref') this.stanceRing.rotation.z += dt * 1.6;
+    else if (this.stanceRing) this.stanceRing.rotation.z += dt * .25;
     if (this.legs?.[0].knee && !this.glitchy && !this.posing) this.body.position.x = damp(this.body.position.x, sway * .035 * (1 - run), 8, dt);
     if (this.legs) {
       this.legs.forEach((l, i) => {
@@ -1259,15 +1280,19 @@ export class Fighter {
         l.pivot.rotation.z = damp(l.pivot.rotation.z, l.s * (.05 + (1 - run) * .03), 10, dt);
       });
     }
-    if (!this.hop && !this.hover) this.body.rotation.x = damp(this.body.rotation.x, run * .28 - recoil * .3, 14, dt);
+    if (!this.hop && !this.hover) this.body.rotation.x = damp(this.body.rotation.x, run * .28 - recoil * .3 + (this.stLean || 0) * (1 - run), 14, dt);
     if (this.torso) this.torso.scale.y = 1 + Math.sin(p * 2.2) * .03; // respiração
     if (!this.posing) {
       for (const a of this.arms) {
         const swing = -Math.sin(this.runPhase + (a.s > 0 ? 0 : Math.PI)) * .9 * run;
         // guarda solta: o braço do golpe um pouco à frente, pronto pra briga
         const guard = a.elbow ? (a === this.punchArm() ? -.34 : -.16) * (1 - run) : 0;
-        a.pivot.rotation.x = damp(a.pivot.rotation.x, guard + Math.sin(p * 2.2 + a.s) * .09 + swing + recoil * .35, 16, dt);
-        a.pivot.rotation.z = damp(a.pivot.rotation.z, a.s * (.16 + Math.sin(p * 2.2 - .5) * .045 + Math.abs(recoil) * .25), 14, dt);
+        // Ataque: punhos erguidos · Defesa: braços cruzados · Reflexão: um braço aberto
+        const front = a === this.punchArm();
+        const sx = sk === 'atk' ? -.6 : sk === 'def' ? -1.2 : sk === 'ref' && front ? -.9 : 0;
+        const sz = sk === 'def' ? -a.s * .62 : sk === 'ref' && front ? a.s * .55 : 0;
+        a.pivot.rotation.x = damp(a.pivot.rotation.x, guard + sx * (1 - run) + Math.sin(p * 2.2 + a.s) * .09 + swing + recoil * .35, 16, dt);
+        a.pivot.rotation.z = damp(a.pivot.rotation.z, a.s * (.16 + Math.sin(p * 2.2 - .5) * .045 + Math.abs(recoil) * .25) + sz * (1 - run), 14, dt);
       }
     }
     // cotovelo: dobra sozinho conforme a pose do ombro (armado = dobrado,
@@ -1557,6 +1582,26 @@ export class Fighter {
   }
 
   /* Fúria cheia: aura de brasas e contorno vermelho até o próximo ataque. */
+  /* Postura: anel tracejado no chão (gira na Reflexão) e uma pose de guarda. */
+  setStance(s, quiet = false) {
+    this.stanceType = s.type;
+    this.stanceId = s.id;
+    if (!this.stanceRing) {
+      const ring = this.stanceRing = new THREE.Mesh(
+        new THREE.RingGeometry(.92, 1.14, 72),
+        new THREE.MeshBasicMaterial({ map: stanceRingTex(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = .05;
+      this.root.add(ring);
+    }
+    this.stanceRing.material.color.copy(hdr(s.color, s.special ? 2.2 : 1.6));
+    this.stanceRing.visible = true;
+    if (quiet) return;
+    this.arena.particles.burst(this.feet().add(V(0, .3, 0)), 30, { speed: 3, colors: [s.color, '#ffffff'], size: .1, life: .6, up: 1.5, intensity: 2.4 });
+    this.arena.shockwave(this.feet(), s.color, 2.4, 420);
+  }
+
   setFury(on) {
     if (on === !!this.fury) return;
     this.fury = on;
