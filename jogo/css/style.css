@@ -1516,3 +1516,21 @@ body.in-cutscene #hud { opacity: 0; }
 @media (prefers-reduced-motion: reduce) {
   .cs-bar, .cs-box, .cs-title.is-in > *, .cs-seal, .boss-voice { animation: none; }
 }
+
+/* ---- cinemática dos poderes do Onyx (barras pretas + título) */
+#onyx-cine { position: fixed; inset: 0; pointer-events: none; z-index: 15; --oc: #ff2a4a; }
+#onyx-cine .oc-bar { position: absolute; left: 0; right: 0; height: 10vh; background: #000; transform: scaleY(0); transition: transform .45s cubic-bezier(.3,0,.2,1); }
+#onyx-cine .oc-top { top: 0; transform-origin: top; }
+#onyx-cine .oc-bot { bottom: 0; transform-origin: bottom; }
+#onyx-cine.on .oc-bar { transform: scaleY(1); }
+#onyx-cine .oc-title { position: absolute; left: 0; right: 0; bottom: 12vh; text-align: center; opacity: 0; padding: 0 16px; }
+#onyx-cine.titled .oc-title { animation: oc-title 2.6s cubic-bezier(.2,.7,.2,1) forwards; }
+#onyx-cine .oc-title small { display: block; margin-bottom: 6px; font-size: clamp(11px, 1.4vw, 15px); font-weight: 800; letter-spacing: .38em; text-transform: uppercase; color: var(--oc); text-shadow: 0 0 12px var(--oc); }
+#onyx-cine .oc-title strong { display: block; font: 900 clamp(30px, 6.4vw, 92px)/1 "Bricolage Grotesque", system-ui, sans-serif; letter-spacing: .05em; color: #fff; -webkit-text-stroke: 1px var(--oc); text-shadow: 0 0 18px var(--oc), 0 0 46px var(--oc), 0 4px 0 #000; }
+@keyframes oc-title {
+  0% { opacity: 0; transform: scale(1.7); filter: blur(10px); }
+  12% { opacity: 1; transform: scale(1); filter: blur(0); }
+  78% { opacity: 1; transform: scale(1.05); }
+  100% { opacity: 0; transform: scale(1.1); filter: blur(4px); }
+}
+@media (prefers-reduced-motion: reduce) { #onyx-cine.titled .oc-title { animation: none; opacity: 1; } }

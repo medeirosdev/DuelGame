@@ -11,7 +11,7 @@
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { V, rand, ease, tween, wait, hdr, glowSprite, canvasTexture, dispose } from './util.js';
+import { V, rand, ease, tween, wait, hdr, glowSprite, canvasTexture, dispose, freeze, reduceMotion } from './util.js';
 import { sfx } from './sfx.js';
 
 const RB = (w, h, d, r = .06) => new RoundedBoxGeometry(w, h, d, 3, r);
@@ -556,4 +556,813 @@ export function celestialRing(arena, on) {
   arena.bossProps.push(ring);
   arena.celestialFx = ring;
   arena.tint('#120a02', .3, 600);
+}
+
+/* ==========================================================================
+   Poderes de cinema: barras pretas com título, troca de cenário (Reino Rubro
+   e Cosmos Partido), sóis que explodem, laser varrendo o time, tempestade de
+   raios e uma chuva de espadas gigantes.
+   ========================================================================== */
+
+const palette = gold => gold
+  ? { a: GOLD, b: VIOLET, fire: ['#fff3c4', GOLD, VIOLET] }
+  : { a: CRIMSON, b: '#ff8a3a', fire: ['#ffd27a', CRIMSON, '#3a0010'] };
+
+const centerOf = list => list.reduce((s, f) => s.add(f.feet()), V()).multiplyScalar(1 / list.length);
+
+/* Barras de cinema + título grande. cine(false) tira tudo. */
+function cineEl() {
+  let el = document.getElementById('onyx-cine');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'onyx-cine';
+    el.setAttribute('aria-hidden', 'true');
+    el.innerHTML = '<i class="oc-bar oc-top"></i><i class="oc-bar oc-bot"></i><div class="oc-title"><small></small><strong></strong></div>';
+    document.body.append(el);
+  }
+  return el;
+}
+
+export function cine(on, title = '', sub = '', color = CRIMSON) {
+  const el = cineEl();
+  el.style.setProperty('--oc', color);
+  el.classList.remove('titled');
+  if (on && title) {
+    el.querySelector('strong').textContent = title;
+    el.querySelector('small').textContent = sub;
+    void el.offsetWidth;
+    el.classList.add('titled');
+  }
+  el.classList.toggle('on', on);
+}
+
+/* Coroa de raios (textura compartilhada dos sóis). */
+let coronaTex;
+function corona() {
+  if (coronaTex) return coronaTex;
+  coronaTex = canvasTexture(256, 256, (g, S) => {
+    const c = S / 2;
+    g.translate(c, c);
+    for (let i = 0; i < 56; i++) {
+      g.rotate(Math.PI * 2 / 56);
+      const len = c * rand(.55, 1);
+      const grad = g.createLinearGradient(0, 0, len, 0);
+      grad.addColorStop(0, 'rgba(255,255,255,1)');
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = grad;
+      g.beginPath(); g.moveTo(c * .28, -3); g.lineTo(len, 0); g.lineTo(c * .28, 3); g.fill();
+    }
+    const r = g.createRadialGradient(0, 0, 0, 0, 0, c * .55);
+    r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(.6, 'rgba(255,255,255,.45)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = r; g.beginPath(); g.arc(0, 0, c * .55, 0, Math.PI * 2); g.fill();
+  });
+  coronaTex.userData.shared = true;
+  return coronaTex;
+}
+
+/* Um sol: núcleo (preto no Sol Negro, branco na Supernova), coroa e anel de plasma. */
+function makeSun(color, gold) {
+  const g = new THREE.Group();
+  const core = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 24), new THREE.MeshBasicMaterial({ color: gold ? hdr('#fff6d8', 1.5) : new THREE.Color('#040002') }));
+  g.add(core);
+  g.add(glowSprite(color, gold ? 3.6 : 5.5, gold ? 1.1 : 3));
+  const rays = new THREE.Sprite(new THREE.SpriteMaterial({ map: corona(), color: hdr(color, gold ? 1.5 : 2.4), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+  rays.scale.setScalar(6.5);
+  g.add(rays);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(1.55, .06, 8, 80), new THREE.MeshBasicMaterial({ color: hdr(color, 3), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+  ring.rotation.x = 1.2;
+  g.add(ring);
+  g.userData = { rays, ring };
+  return g;
+}
+
+/* Espada colossal: a ponta fica na origem, apontando para baixo. */
+function giantSword(P, scale = 1, gold = true) {
+  const g = new THREE.Group();
+  const steel = new THREE.MeshStandardMaterial({ color: gold ? '#fffaf0' : '#120a16', metalness: 1, roughness: .1, emissive: P.a, emissiveIntensity: gold ? .7 : .35 });
+  const metal = new THREE.MeshStandardMaterial({ color: gold ? GOLD : '#4a3a55', metalness: 1, roughness: .2, emissive: gold ? '#6a4200' : '#2a0010', emissiveIntensity: .5 });
+  const blade = new THREE.Mesh(RB(.56, 5.6, .12, .04), steel);
+  blade.position.y = 4;
+  g.add(blade);
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(.4, 1.2, 4), steel);
+  tip.rotation.set(Math.PI, Math.PI / 4, 0);
+  tip.position.y = .6;
+  g.add(tip);
+  const runes = new THREE.Mesh(new THREE.PlaneGeometry(.16, 5), new THREE.MeshBasicMaterial({ map: runeStrip(gold ? '#fff3c4' : CRIMSON), color: hdr('#ffffff', 2.2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+  runes.position.set(0, 4, .07);
+  g.add(runes);
+  const guard = new THREE.Mesh(RB(2.2, .28, .36), metal);
+  guard.position.y = 7;
+  g.add(guard);
+  for (const s of [-1, 1]) {
+    const wing = new THREE.Mesh(new THREE.ConeGeometry(.12, .7, 5), metal);
+    wing.position.set(s * 1.25, 7.15, 0);
+    wing.rotation.z = -s * 1.2;
+    g.add(wing);
+  }
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(.13, .13, 1.2, 8), metal);
+  grip.position.y = 7.75;
+  g.add(grip);
+  const gem = new THREE.Mesh(new THREE.OctahedronGeometry(.24, 0), new THREE.MeshBasicMaterial({ color: hdr(P.a, 3) }));
+  gem.position.y = 8.5;
+  g.add(gem);
+  const glow = glowSprite(P.a, 1.6, .7);
+  glow.position.y = 4;
+  g.add(glow);
+  g.scale.setScalar(scale);
+  return g;
+}
+
+/* Fenda no céu: disco escuro com borda acesa, deitado e voltado para baixo. */
+function makeRift(P) {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.CircleGeometry(1, 48), new THREE.MeshBasicMaterial({ color: '#050008', side: THREE.DoubleSide })));
+  g.add(new THREE.Mesh(new THREE.TorusGeometry(1, .07, 8, 72), new THREE.MeshBasicMaterial({ color: hdr(P.a, 3) })));
+  const outer = new THREE.Mesh(new THREE.TorusGeometry(1.18, .03, 6, 72), new THREE.MeshBasicMaterial({ color: hdr(P.b, 2.4), transparent: true, opacity: .8 }));
+  g.add(outer);
+  g.add(glowSprite(P.a, 1.5, .9));
+  g.rotation.x = Math.PI / 2;
+  g.userData.spin = t => { outer.rotation.z = t * 2; };
+  return g;
+}
+
+/* ---------------------------------------------------------------- cenários */
+
+function skyTexture(crimson) {
+  return canvasTexture(1024, 512, (g, W, H) => {
+    const grad = g.createLinearGradient(0, 0, 0, H);
+    if (crimson) {
+      grad.addColorStop(0, '#0d0005'); grad.addColorStop(.36, '#3a0612'); grad.addColorStop(.5, '#8a1424'); grad.addColorStop(.56, '#2a0510'); grad.addColorStop(1, '#070003');
+    } else {
+      grad.addColorStop(0, '#04020e'); grad.addColorStop(.38, '#170a3a'); grad.addColorStop(.5, '#4a2a6a'); grad.addColorStop(.56, '#1a0c30'); grad.addColorStop(1, '#030108');
+    }
+    g.fillStyle = grad; g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 28; i++) {
+      const x = rand(0, W), y = rand(H * .08, H * .55), r = rand(40, 150);
+      const col = crimson ? (i % 3 ? '255,40,70' : '255,140,60') : (i % 2 ? '155,92,255' : '255,211,106');
+      const n = g.createRadialGradient(x, y, 0, x, y, r);
+      n.addColorStop(0, `rgba(${col},${rand(.08, .22)})`); n.addColorStop(1, `rgba(${col},0)`);
+      g.fillStyle = n; g.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+    for (let i = 0; i < (crimson ? 160 : 700); i++) {
+      const s = rand(.6, 2);
+      g.fillStyle = crimson ? `rgba(255,190,190,${rand(.2, .8)})` : `rgba(255,255,255,${rand(.3, 1)})`;
+      g.fillRect(rand(0, W), rand(0, H * .55), s, s);
+    }
+    if (crimson) {
+      // rachaduras de luz atravessando o céu
+      g.strokeStyle = 'rgba(255,70,90,.9)'; g.shadowColor = CRIMSON; g.shadowBlur = 14; g.lineCap = 'round';
+      for (let c = 0; c < 10; c++) {
+        let x = rand(0, W), y = rand(H * .04, H * .3);
+        g.lineWidth = rand(1.5, 3.5);
+        g.beginPath(); g.moveTo(x, y);
+        for (let k = 0; k < 8; k++) { x += rand(-40, 40); y += rand(4, 22); g.lineTo(x, y); }
+        g.stroke();
+      }
+    }
+  });
+}
+
+function eyeTexture() {
+  return canvasTexture(512, 256, (g, W, H) => {
+    const cx = W / 2, cy = H / 2;
+    const lid = () => { g.beginPath(); g.moveTo(16, cy); g.quadraticCurveTo(cx, -46, W - 16, cy); g.quadraticCurveTo(cx, H + 46, 16, cy); g.closePath(); };
+    g.save();
+    lid(); g.fillStyle = '#2a0008'; g.fill(); g.clip();
+    const iris = g.createRadialGradient(cx, cy, 6, cx, cy, 104);
+    iris.addColorStop(0, '#ffe2a0'); iris.addColorStop(.3, '#ff6a2a'); iris.addColorStop(.75, '#c8102e'); iris.addColorStop(1, '#3a0010');
+    g.fillStyle = iris; g.beginPath(); g.arc(cx, cy, 104, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#000'; g.beginPath(); g.ellipse(cx, cy, 15, 88, 0, 0, Math.PI * 2); g.fill();
+    g.restore();
+    g.strokeStyle = '#ff6a7a'; g.lineWidth = 8; g.shadowColor = CRIMSON; g.shadowBlur = 26;
+    lid(); g.stroke();
+  });
+}
+
+function galaxyTexture() {
+  return canvasTexture(512, 512, (g, S) => {
+    const c = S / 2;
+    for (let i = 0; i < 2800; i++) {
+      const t = Math.pow(Math.random(), .7);
+      const a = (i % 3) * Math.PI * 2 / 3 + t * 5.5 + rand(-.35, .35) * (1 - t * .5);
+      const r = t * c * .95, s = rand(1, 3) * (1.3 - t);
+      g.fillStyle = Math.random() < .3 ? `rgba(255,211,106,${.9 - t * .6})` : `rgba(190,150,255,${.8 - t * .5})`;
+      g.fillRect(c + Math.cos(a) * r, c + Math.sin(a) * r, s, s);
+    }
+    const core = g.createRadialGradient(c, c, 0, c, c, c * .3);
+    core.addColorStop(0, 'rgba(255,245,220,1)'); core.addColorStop(1, 'rgba(255,200,120,0)');
+    g.fillStyle = core; g.fillRect(0, 0, S, S);
+  });
+}
+
+function planetTexture() {
+  return canvasTexture(256, 128, (g, W, H) => {
+    for (let y = 0; y < H; y += 4) {
+      g.fillStyle = `hsl(${265 + Math.sin(y * .21) * 20}, 45%, ${22 + Math.sin(y * .13) * 10 + rand(-3, 3)}%)`;
+      g.fillRect(0, y, W, 4);
+    }
+  });
+}
+
+/* Anel de runas em volta da plataforma. */
+function runeRing(color) {
+  return canvasTexture(512, 512, (g, S) => {
+    const c = S / 2;
+    g.strokeStyle = color; g.fillStyle = color; g.shadowColor = color; g.shadowBlur = 10;
+    g.lineWidth = 4; g.beginPath(); g.arc(c, c, 196, 0, Math.PI * 2); g.stroke();
+    g.lineWidth = 6; g.beginPath(); g.arc(c, c, 248, 0, Math.PI * 2); g.stroke();
+    g.lineWidth = 3;
+    for (let i = 0; i < 36; i++) {
+      const a = i / 36 * Math.PI * 2;
+      g.save(); g.translate(c + Math.cos(a) * 222, c + Math.sin(a) * 222); g.rotate(a + Math.PI / 2);
+      g.beginPath(); g.moveTo(0, -12); g.lineTo(0, 12);
+      const k = i % 4;
+      if (k === 0) { g.moveTo(-8, -4); g.lineTo(8, 6); }
+      if (k === 1) { g.arc(0, 0, 7, -1, 2.2); }
+      if (k === 2) { g.moveTo(-8, 0); g.lineTo(8, 0); }
+      if (k === 3) { g.moveTo(0, -4); g.lineTo(8, -12); g.moveTo(0, 4); g.lineTo(-8, 12); }
+      g.stroke(); g.restore();
+    }
+  });
+}
+
+function clearRealm(arena) {
+  const r = arena.onyxRealm;
+  if (!r) return;
+  arena.onyxRealm = null;
+  const i = arena.bossProps.indexOf(r.group);
+  if (i >= 0) arena.bossProps.splice(i, 1);
+  dispose(r.group);
+  // reaplica a arena atual (céu, névoa, luz e objetos do cenário)
+  const id = arena.theme?.id;
+  if (id) { arena.theme = null; arena.setTheme(id); }
+}
+
+/* Chamado pela Arena ao limpar a luta. */
+export function onyxReset(arena) {
+  clearRealm(arena);
+  cine(false);
+}
+
+/* O Onyx reescreve a arena: 'crimson' (Reino Rubro, na fúria) ou
+   'cosmos' (Cosmos Partido, na fase Celestial). Fica até o fim da luta. */
+export async function onyxDomain(arena, kind = 'crimson') {
+  if (arena.onyxRealm?.kind === kind) return;
+  clearRealm(arena);
+  const crimson = kind === 'crimson';
+  const main = crimson ? CRIMSON : GOLD;
+  const group = new THREE.Group();
+  const state = { rise: 0 };
+
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(95, 48, 24), new THREE.MeshBasicMaterial({ map: skyTexture(crimson), side: THREE.BackSide, fog: false, depthWrite: false, transparent: true, opacity: 0 }));
+  dome.renderOrder = -10;
+  group.add(dome);
+
+  // fundo: o olho gigante no céu, ou galáxia, planeta e um sol dourado
+  const far = [];
+  if (crimson) {
+    const eye = new THREE.Mesh(new THREE.PlaneGeometry(46, 23), new THREE.MeshBasicMaterial({ map: eyeTexture(), color: hdr('#ffffff', 1.7), transparent: true, fog: false, depthWrite: false }));
+    eye.position.set(0, 25, -72);
+    group.add(eye);
+    far.push(eye);
+    const sun = makeSun(CRIMSON, false);
+    sun.scale.setScalar(3.2);
+    sun.position.set(-34, 30, -78);
+    sun.traverse(o => { if (o.material) o.material.fog = false; });
+    group.add(sun);
+    far.push(sun);
+    state.eye = eye;
+    state.sun = sun;
+  } else {
+    const galaxy = new THREE.Mesh(new THREE.PlaneGeometry(64, 64), new THREE.MeshBasicMaterial({ map: galaxyTexture(), color: hdr('#ffffff', 1.6), transparent: true, blending: THREE.AdditiveBlending, fog: false, depthWrite: false }));
+    galaxy.position.set(14, 34, -82);
+    galaxy.rotation.x = .5;
+    group.add(galaxy);
+    far.push(galaxy);
+    const planet = new THREE.Mesh(new THREE.SphereGeometry(9, 40, 24), new THREE.MeshBasicMaterial({ map: planetTexture(), fog: false }));
+    planet.position.set(-40, 20, -64);
+    const pring = new THREE.Mesh(new THREE.RingGeometry(12, 17, 80), new THREE.MeshBasicMaterial({ color: hdr('#d9b8ff', 1.2), side: THREE.DoubleSide, transparent: true, opacity: .55, fog: false }));
+    pring.rotation.set(1.2, .3, 0);
+    planet.add(pring);
+    group.add(planet);
+    far.push(planet);
+    const star = glowSprite(GOLD, 34, 2.4);
+    star.material.fog = false;
+    star.position.set(40, 30, -76);
+    group.add(star);
+    far.push(star);
+    state.galaxy = galaxy;
+    state.planet = planet;
+  }
+
+  // monolitos (obsidiana) ou colunas quebradas (mármore e ouro) flutuando em volta
+  const stone = crimson
+    ? new THREE.MeshStandardMaterial({ color: '#120a16', metalness: .85, roughness: .15, emissive: '#3a0010', emissiveIntensity: .6 })
+    : new THREE.MeshStandardMaterial({ color: '#f2ece0', metalness: .3, roughness: .35, emissive: '#3a2a10', emissiveIntensity: .3 });
+  const vein = new THREE.MeshBasicMaterial({ color: hdr(main, 2.6) });
+  const monoliths = Array.from({ length: 12 }, (_, i) => {
+    const a = -.15 * Math.PI + (i / 11) * 1.3 * Math.PI;
+    const r = rand(10, 15);
+    const m = new THREE.Group();
+    if (crimson) {
+      const h = rand(4, 8);
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(.15, rand(.7, 1.1), h, 5), stone);
+      m.add(body);
+      const crack = new THREE.Mesh(new THREE.BoxGeometry(.05, h * .7, .05), vein);
+      crack.position.set(0, -h * .05, .55);
+      m.add(crack);
+    } else {
+      const h = rand(3, 6);
+      m.add(new THREE.Mesh(new THREE.CylinderGeometry(.55, .6, h, 14), stone));
+      for (const y of [-h / 2, h / 2]) {
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(.78, .78, .3, 14), new THREE.MeshStandardMaterial({ color: GOLD, metalness: 1, roughness: .25 }));
+        cap.position.y = y;
+        m.add(cap);
+      }
+      m.rotation.z = rand(-.5, .5);
+    }
+    m.position.set(Math.cos(a) * r, 0, -Math.sin(a) * r * .8 - 2);
+    m.userData = { y: rand(1.5, 6), phase: rand(0, 6), spin: rand(-.3, .3) };
+    group.add(m);
+    return m;
+  });
+  const rocks = Array.from({ length: 22 }, () => {
+    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(rand(.15, .4), 0), stone);
+    rock.userData = { a: rand(0, Math.PI * 2), r: rand(8, 11.5), y: rand(.5, 5.5), speed: rand(.05, .14) * (Math.random() < .5 ? 1 : -1) };
+    group.add(rock);
+    return rock;
+  });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(7.3, 9.8, 96), new THREE.MeshBasicMaterial({ map: runeRing(crimson ? '#ff5a70' : '#ffe08a'), color: hdr('#ffffff', 1.8), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = .04;
+  group.add(ring);
+
+  group.userData.update = t => {
+    const lift = (1 - state.rise) * 14;
+    for (const m of monoliths) {
+      m.position.y = m.userData.y + Math.sin(t * .8 + m.userData.phase) * .35 - lift;
+      m.rotation.y += m.userData.spin * .016;
+    }
+    for (const r of rocks) {
+      const a = r.userData.a + t * r.userData.speed;
+      r.position.set(Math.cos(a) * r.userData.r, r.userData.y + Math.sin(t + r.userData.a) * .3 - lift * .6, Math.sin(a) * r.userData.r * .8);
+      r.rotation.x += .01; r.rotation.y += .013;
+    }
+    ring.rotation.z = t * (crimson ? .12 : -.1);
+    if (state.eye) {
+      // pisca de vez em quando
+      const blink = (t % 6.5) > 6.3 ? Math.abs(Math.sin(((t % 6.5) - 6.3) * Math.PI / .2)) : 1;
+      state.eye.scale.y = Math.max(.04, state.open ?? 1) * (1 - (1 - blink) * .95);
+    }
+    if (state.sun) state.sun.userData.rays.material.rotation = t * .1;
+    if (state.galaxy) state.galaxy.rotation.z = t * .03;
+    if (state.planet) state.planet.rotation.y = t * .05;
+  };
+  arena.scene.add(group);
+  arena.bossProps.push(group);
+  arena.onyxRealm = { kind, group };
+
+  // entrada: o céu racha, as pedras sobem e o cenário antigo some
+  const themeGroup = arena.themeCache.get(arena.theme?.id)?.group;
+  const fogFrom = arena.scene.fog.color.clone(), fogTo = new THREE.Color(crimson ? '#2a0610' : '#120a2a');
+  const hemiFrom = arena.hemi.color.clone(), hemiTo = new THREE.Color(crimson ? '#ff7a8a' : '#c8b0ff');
+  const groundFrom = arena.hemi.groundColor.clone(), groundTo = new THREE.Color(crimson ? '#3a0010' : '#2a1a50');
+  const rimFrom = arena.rim.material.color.clone(), rimTo = hdr(main, 1.6);
+  state.open = 0;
+  sfx('rumble'); sfx('roar');
+  arena.flash(main, .6, 900);
+  arena.shake(1.2);
+  cine(true, crimson ? 'REINO RUBRO' : 'COSMOS PARTIDO', crimson ? 'o Deus Insano reescreve a arena' : 'o Celestial engole o céu', main);
+  arena.cinema(V(0, 7.5, 21), V(0, 5.5, -8));
+  let hidden = false;
+  await tween(2000, (k, t) => {
+    dome.material.opacity = k;
+    state.rise = k;
+    state.open = Math.max(0, (t - .45) / .55);
+    arena.scene.fog.color.lerpColors(fogFrom, fogTo, k);
+    arena.hemi.color.lerpColors(hemiFrom, hemiTo, k);
+    arena.hemi.groundColor.lerpColors(groundFrom, groundTo, k);
+    arena.rim.material.color.lerpColors(rimFrom, rimTo, k);
+    if (!hidden && t > .5) {
+      hidden = true;
+      if (themeGroup) themeGroup.visible = false;
+      arena.stars.visible = !crimson;
+      sfx('bigExplosion');
+      arena.shake(1);
+    }
+  }, ease.inOut);
+  state.open = 1;
+  await wait(500);
+  cine(false);
+  arena.cinema(null);
+}
+
+/* ---------------------------------------------------------------- golpes de cinema */
+
+Object.assign(ONYX_POWERS, {
+  /* Lâmina do Deus Insano: uma fenda abre no céu e a espada colossal desce. */
+  async godBlade(caster, target, onHit) {
+    const P = palette(true);
+    await caster.castStart(GOLD, { rise: .3, ms: 450 });
+    const at = target.feet();
+    const sky = at.clone().setY(13);
+    const rift = makeRift(P);
+    rift.position.copy(sky);
+    rift.scale.setScalar(.01);
+    this.scene.add(rift);
+    this.darken(true, 250);
+    this.cinema(at.clone().add(V(caster.side ? -3.2 : 3.2, .9, 8)), at.clone().add(V(0, 5, 0)));
+    sfx('rumble');
+    await tween(450, (k, t) => { rift.scale.setScalar(k * 3.4); rift.userData.spin(t * 3); }, ease.outBack);
+    const blade = giantSword(P, 1.2, true);
+    blade.position.copy(sky);
+    blade.scale.setScalar(.01);
+    this.scene.add(blade);
+    sfx('incoming');
+    const hang = sky.clone().setY(6.5);
+    await tween(420, (k, t) => { blade.scale.setScalar(.01 + k * 1.19); blade.position.lerpVectors(sky, hang, k); blade.rotation.y = (1 - k) * 2.5; rift.userData.spin(1 + t); }, ease.outCubic);
+    const land = at.clone().setY(-.9);
+    await tween(200, k => blade.position.lerpVectors(hang, land, k), ease.inQuart);
+    sfx('bigExplosion'); sfx('slam');
+    this.flash('#fff3c4', .7, 300);
+    this.shockwave(at, GOLD, 7, 700, 2.4);
+    this.shockwave(at, '#ffffff', 4, 500);
+    this.particles.burst(at.clone().setY(.6), 160, { speed: 11, colors: [GOLD, '#ffffff', VIOLET], size: .16, life: 1, gravity: 5, up: 3 });
+    this.debris(at.clone().setY(.4), 12, { speed: 9 });
+    this.impact(target.chest(), 1.6);
+    this.shake(1.3);
+    this.scar(at, 'crater', 2.6);
+    onHit(0);
+    this.cinema(null);
+    await wait(380);
+    await tween(400, (k, t) => { blade.position.y = land.y + k * 14; rift.scale.setScalar(3.4 * (1 - t)); }, ease.inQuad);
+    dispose(blade); dispose(rift);
+    this.darken(false, 300);
+    await caster.castEnd();
+  },
+});
+
+Object.assign(ONYX_AOE, {
+  /* Sol Negro / Supernova Insana: um sol nasce sobre a arena, desce e explode. */
+  async blackSun(caster, targets, onHit, hits = 1, ability = {}) {
+    const gold = !!ability.gold, P = palette(gold);
+    const mid = centerOf(targets);
+    const sky = mid.clone().lerp(caster.feet(), .35).setY(10.5);
+    cine(true, gold ? 'SUPERNOVA INSANA' : 'SOL NEGRO', gold ? 'três estrelas viram uma só' : 'o céu inteiro se apaga', P.a);
+    this.darken(true, 500);
+    this.tint(gold ? '#1c1000' : '#1c0006', .5, 700);
+    sfx('siren'); sfx('roar');
+    // tomada 1: de baixo, o Onyx erguendo a espada
+    this.cinema(caster.home.clone().add(V(caster.side ? -2.6 : 2.6, .4, 5.2)), caster.headPos().add(V(0, 2.4, 0)));
+    const charging = caster.castStart(P.a, { rise: 1, ms: 1100, swirl: 140 });
+    const suns = (gold ? [GOLD, VIOLET, '#ffffff'] : [CRIMSON]).map(c => {
+      const s = makeSun(c, gold);
+      s.scale.setScalar(.01);
+      s.position.copy(sky);
+      this.scene.add(s);
+      return s;
+    });
+    sfx('charge');
+    let wide = false, boltT = 0;
+    await tween(1800, (k, t) => {
+      if (!wide && t > .4) { wide = true; this.cinema(V(mid.x * .3, 1.1, 15.5), sky.clone().add(V(0, -1.2, 0))); }
+      suns.forEach((s, i) => {
+        const a = i / suns.length * Math.PI * 2 + t * 6;
+        const r = suns.length > 1 ? 3.6 * (1 - k) : 0;
+        s.position.set(sky.x + Math.cos(a) * r, sky.y + Math.sin(t * 3 + i) * .3, sky.z + Math.sin(a) * r * .6);
+        s.scale.setScalar(.05 + k * (suns.length > 1 ? 1.3 : 1.8));
+        s.userData.rays.material.rotation = t * 2 * (i % 2 ? -1 : 1);
+        s.userData.ring.rotation.z = t * 5;
+      });
+      // a matéria em volta é sugada para dentro
+      for (let n = 0; n < 5; n++) {
+        const d = V(rand(-1, 1), rand(-1, 1), rand(-1, 1)).normalize().multiplyScalar(rand(5, 9));
+        this.particles.emit({ pos: sky.clone().add(d), vel: d.clone().multiplyScalar(-1.6), color: '#ffffff', color2: P.a, intensity: 2.6, size: rand(.08, .2), life: .55, drag: .4 });
+      }
+      // raios caindo do sol
+      if (t - boltT > .12) {
+        boltT = t;
+        const bolt = this.makeBolt(suns[0].position.clone(), mid.clone().add(V(rand(-6, 6), 0, rand(-4, 3))), P.a, 1, .6);
+        if (Math.random() < .4) sfx('zap');
+        setTimeout(() => dispose(bolt), 70);
+      }
+    }, ease.inOut);
+    await charging;
+    if (suns.length > 1) {
+      // as três estrelas se fundem
+      sfx('bigExplosion');
+      this.flash('#ffffff', .6, 400);
+      this.particles.burst(sky, 120, { speed: 10, colors: [GOLD, VIOLET, '#ffffff'], size: .16, life: .8, intensity: 3 });
+      suns.slice(1).forEach(dispose);
+    }
+    const sun = suns[0];
+    // tomada 3: de cima, o sol cai em cima do time
+    sfx('incoming');
+    this.cinema(V(mid.x * .2 + (caster.side ? 2 : -2), 9, 19), mid.clone().add(V(0, 2.5, 0)));
+    const from = sun.position.clone(), to = mid.clone().setY(2.6);
+    const s0 = sun.scale.x * (gold ? 1.5 : 1);
+    await tween(850, (k, t) => {
+      sun.position.lerpVectors(from, to, k);
+      sun.scale.setScalar(s0 * (1 + k * .5) * (1 + Math.sin(t * 40) * .06 * t));
+      sun.userData.rays.material.rotation += .05;
+      for (let n = 0; n < 4; n++) this.particles.emit({ pos: sun.position.clone().add(V(rand(-1, 1), rand(0, 1.5), rand(-1, 1))), vel: V(rand(-1, 1), rand(2, 4), rand(-1, 1)), color: P.a, color2: '#ffffff', intensity: 2.4, size: rand(.15, .35), life: .5, grow: -.5 });
+    }, ease.inCubic);
+    // a explosão
+    this.flash('#ffffff', .95, 900);
+    sfx('bigExplosion'); sfx('slam'); sfx('thunder');
+    const blast = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 24), new THREE.MeshBasicMaterial({ color: hdr(P.a, 3), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+    const white = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), new THREE.MeshBasicMaterial({ color: hdr('#ffffff', 4), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+    blast.position.copy(to); white.position.copy(to);
+    this.scene.add(blast, white);
+    dispose(sun);
+    this.shockwave(mid, P.a, 18, 1100, 2.6);
+    this.shockwave(mid, '#ffffff', 11, 700, 2);
+    this.shockwave(mid, P.b, 7, 500);
+    targets.forEach((f, i) => {
+      this.explode(f.chest(), { scale: 1.3, colors: P.fire });
+      this.debris(f.feet().setY(.4), 6, { speed: 9 });
+      this.scar(f.feet(), 'crater', 2.4);
+      for (let h = 0; h < hits; h++) onHit(i, h);
+    });
+    this.particles.burst(to, 220, { speed: 16, colors: [P.a, '#ffffff', P.b], size: .18, life: 1.4, gravity: 3, drag: .6, intensity: 3 });
+    this.shake(2);
+    if (!reduceMotion) freeze(700, .15); // câmera lenta no clarão
+    this.cinema(V(mid.x * .2, 5, 13), mid.clone().add(V(0, 2, 0)));
+    await tween(1100, (k, t) => {
+      blast.scale.setScalar(1 + k * 15);
+      blast.material.opacity = 1 - t;
+      white.scale.setScalar(1 + k * 8);
+      white.material.opacity = Math.max(0, 1 - t * 2.2);
+    }, ease.outCubic);
+    dispose(blast); dispose(white);
+    // brasas caindo do céu
+    for (let n = 0; n < 60; n++) this.particles.emit({ pos: mid.clone().add(V(rand(-8, 8), rand(6, 11), rand(-5, 4))), vel: V(rand(-.4, .4), -rand(1.5, 3), 0), color: P.a, color2: '#ffffff', intensity: 2.4, size: rand(.06, .14), life: 2.2 });
+    cine(false);
+    this.tint(null, 0, 700);
+    this.darken(false, 600);
+    this.cinema(null);
+    await caster.castEnd();
+  },
+
+  /* Olhar Aniquilador / Raio Celestial: os olhos do elmo disparam um laser que varre o time. */
+  async annihilationBeam(caster, targets, onHit, hits = 1, ability = {}) {
+    const gold = !!ability.gold, P = palette(gold);
+    const mid = centerOf(targets);
+    cine(true, gold ? 'RAIO CELESTIAL' : 'OLHAR ANIQUILADOR', gold ? 'a luz que apaga versões' : 'não olhe nos olhos dele', P.a);
+    this.darken(true, 300);
+    const toward = mid.clone().sub(caster.feet()).setY(0).normalize();
+    const head = caster.headPos();
+    // close no elmo, de lado (fora do caminho do laser)
+    const perp = V(-toward.z, 0, toward.x);
+    if (perp.z < 0) perp.negate();
+    this.cinema(head.clone().add(toward.clone().multiplyScalar(2.2)).add(perp.multiplyScalar(2.6)).add(V(0, .2, 0)), head);
+    sfx('charge'); sfx('siren');
+    const eyeScale = caster.eyes?.map(e => e.scale.clone());
+    caster.eyes?.forEach(e => e.scale.set(1.7, 3.2, 1));
+    let side = false;
+    await tween(1000, (k, t) => {
+      // a câmera já vai abrindo para a tomada lateral antes do disparo
+      if (!side && t > .7) { side = true; this.cinema(mid.clone().lerp(caster.feet(), .5).add(V(0, 5, 16)), mid.clone().lerp(caster.feet(), .4).add(V(0, 1.6, 0))); }
+      const h = caster.headPos();
+      for (let n = 0; n < 6; n++) {
+        const d = V(rand(-1, 1), rand(-.6, 1), rand(-1, 1)).normalize().multiplyScalar(rand(1.5, 3.5) * (1 - k * .5));
+        this.particles.emit({ pos: h.clone().add(d), vel: d.clone().multiplyScalar(-2.6), color: '#ffffff', color2: P.a, intensity: 3, size: rand(.05, .12), life: .38, drag: .5 });
+      }
+    }, ease.inQuad);
+    const eye = caster.headPos().add(toward.clone().multiplyScalar(.45));
+    const angle = f => { const d = f.chest().sub(eye); return Math.atan2(d.x, d.z); };
+    const angs = targets.map(angle);
+    let a0 = Math.min(...angs) - .35, a1 = Math.max(...angs) + .35;
+    if (Math.random() < .5) [a0, a1] = [a1, a0];
+    const dist = Math.max(...targets.map(f => { const d = f.chest().sub(eye); return Math.hypot(d.x, d.z); }));
+    const pitch = Math.atan2(eye.y - 1.3, dist);
+    const L = eye.y / Math.sin(pitch) + .3;
+    const beam = new THREE.Group();
+    beam.rotation.order = 'YXZ';
+    const tube = (r, color, k, op) => {
+      const geo = new THREE.CylinderGeometry(r, r * 1.2, L, 24, 1, true);
+      geo.rotateX(Math.PI / 2);
+      geo.translate(0, 0, L / 2);
+      beam.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: hdr(color, k), transparent: true, opacity: op, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })));
+    };
+    tube(.2, '#ffffff', 1.8, 1);
+    tube(.48, P.a, 1.3, .5);
+    tube(.9, P.b, 1, .1);
+    beam.add(glowSprite(P.a, 2.4, 1.4));
+    beam.position.copy(eye);
+    beam.rotation.set(pitch, a0, 0);
+    beam.scale.set(.01, .01, 1);
+    this.scene.add(beam);
+    sfx('zap'); sfx('bigExplosion');
+    this.flash(P.a, .3, 250);
+    // tomada lateral, de longe
+    this.cinema(mid.clone().lerp(caster.feet(), .5).add(V(0, 5, 16)), mid.clone().lerp(caster.feet(), .4).add(V(0, 1.6, 0)));
+    const hit = new Set();
+    let lastMark = 0;
+    await tween(1500, (k, t) => {
+      const a = a0 + (a1 - a0) * k;
+      beam.rotation.y = a;
+      const open = Math.min(1, t * 8) * (1 + Math.sin(t * 60) * .12);
+      beam.scale.set(open, open, 1);
+      const ground = eye.clone().add(V(Math.sin(a) * Math.cos(pitch), -Math.sin(pitch), Math.cos(a) * Math.cos(pitch)).multiplyScalar(L));
+      ground.y = .1;
+      for (let n = 0; n < 4; n++) this.particles.emit({ pos: ground.clone().add(V(rand(-.4, .4), 0, rand(-.4, .4))), vel: V(rand(-2, 2), rand(2, 6), rand(-2, 2)), color: '#ffffff', color2: P.a, intensity: 2.8, size: rand(.1, .25), life: .5, gravity: 6 });
+      if (t - lastMark > .07) {
+        lastMark = t;
+        this.decals.add(ground, { kind: 'scorch', size: 1.4, life: 6 });
+        this.smoke.emit({ pos: ground.clone().setY(.4), vel: V(0, 1.4, 0), color: '#2a1a1e', size: 1.2, life: 1.4, alpha: .5 });
+      }
+      angs.forEach((ta, i) => {
+        if (hit.has(i) || (a - ta) * (a1 - a0) < 0) return;
+        hit.add(i);
+        const f = targets[i];
+        sfx('hit');
+        // estouro leve (sem clarão de tela: o laser já brilha bastante)
+        const c = f.chest();
+        this.particles.burst(c, 60, { speed: 8, colors: [P.a, '#ffffff', P.b], size: .14, life: .6, gravity: 5, intensity: 2.6 });
+        this.sparks.burst(c, 40, { speed: 12, colors: ['#ffffff', P.a], life: .45, gravity: 9, len: .05 });
+        this.smoke.burst(f.feet().setY(.4), 6, { speed: 1.8, color: '#2a1a1e', size: 1, life: 1.4, alpha: .45, up: .8 });
+        this.shockwave(f.feet(), P.a, 3.4, 450);
+        this.impact(c, 1.1);
+        this.scar(f.feet(), 'burn', 1.8);
+        for (let h = 0; h < hits; h++) onHit(i, h);
+      });
+      this.shake(.35);
+    }, ease.inOut);
+    targets.forEach((_, i) => { if (!hit.has(i)) for (let h = 0; h < hits; h++) onHit(i, h); });
+    await tween(260, k => beam.scale.set(1 - k, 1 - k, 1));
+    dispose(beam);
+    caster.eyes?.forEach((e, i) => e.scale.copy(eyeScale[i]));
+    cine(false);
+    this.cinema(null);
+    this.darken(false, 400);
+  },
+
+  /* Tempestade Rubra: nuvens fecham o céu e os raios caem em cada um. */
+  async crimsonStorm(caster, targets, onHit, hits = 1, ability = {}) {
+    const gold = !!ability.gold, P = palette(gold);
+    const mid = centerOf(targets);
+    cine(true, gold ? 'TROVÃO DOS CÉUS' : 'TEMPESTADE RUBRA', 'o céu responde ao Deus Insano', P.a);
+    this.darken(true, 400);
+    this.tint(gold ? '#140c00' : '#14000a', .45, 500);
+    sfx('rumble');
+    const charging = caster.castStart(P.a, { rise: .5, ms: 800, swirl: 90 });
+    this.cinema(V(mid.x * .4, 2.4, 15), mid.clone().lerp(caster.feet(), .5).add(V(0, 5, -2)));
+    const sky = mid.clone().lerp(caster.feet(), .4).setY(11);
+    for (let n = 0; n < 26; n++) {
+      this.smoke.emit({ pos: sky.clone().add(V(rand(-10, 10), rand(1.5, 3.5), rand(-8, -1))), vel: V(rand(-.4, .4), rand(-.1, .1), 0), color: gold ? '#1e1424' : '#16040a', size: rand(3, 4.5), life: 4.2, alpha: .55, grow: .3, lift: 0 });
+    }
+    await charging;
+    // a espada puxa o primeiro raio do céu
+    const tip = caster.headPos().add(V(0, 1.6, 0));
+    sfx('thunder');
+    for (let f = 0; f < 3; f++) {
+      const b = this.makeBolt(tip, tip.clone().add(V(rand(-1, 1), 10, rand(-1, 0))), P.a, .8, 1.3);
+      this.flash(P.a, .35, 160);
+      await wait(70);
+      dispose(b);
+    }
+    this.cinema(V(mid.x * .6 - 1, 4.2, 12.5), mid.clone().add(V(0, 1.4, 0)));
+    for (let h = 0; h < hits; h++) {
+      await Promise.all(targets.map(async (f, i) => {
+        await wait(i * 140 + rand(0, 60));
+        await this.strike(f, P.a, { thick: 1.5, from: f.chest().add(V(rand(-2, 2), 14, rand(-2, -1))) });
+        this.scar(f.feet(), 'burn', 1.6);
+        onHit(i, h);
+      }));
+      // raios soltos pela arena
+      for (let n = 0; n < 4; n++) {
+        const at = mid.clone().add(V(rand(-6, 6), 0, rand(-4, 3)));
+        const b = this.makeBolt(at.clone().add(V(rand(-2, 2), 13, -1)), at.clone().setY(.05), P.b, 1.2, .9);
+        this.shockwave(at, P.a, 2.4, 400);
+        this.decals.add(at, { kind: 'scorch', size: 1.2, life: 5 });
+        setTimeout(() => dispose(b), 90);
+        await wait(60);
+      }
+    }
+    // o raio pula de um em um
+    if (targets.length > 1) {
+      sfx('zap');
+      for (let r = 0; r < 3; r++) {
+        const bolts = targets.slice(1).map((f, i) => this.makeBolt(targets[i].chest(), f.chest(), P.b, .5, .8));
+        await wait(70);
+        bolts.forEach(dispose);
+        await wait(40);
+      }
+    }
+    cine(false);
+    this.tint(null, 0, 500);
+    this.cinema(null);
+    this.darken(false, 500);
+    await caster.castEnd();
+  },
+
+  /* Juízo das Mil Lâminas: uma coroa de espadas sai do céu e crava no time;
+     a última, colossal, cai no meio de todos. */
+  async thousandBlades(caster, targets, onHit, hits = 2, ability = {}) {
+    const gold = ability.gold !== false, P = palette(gold);
+    const mid = centerOf(targets);
+    const salvo = Math.max(1, hits - 1);
+    cine(true, 'JUÍZO DAS MIL LÂMINAS', 'o céu vira um arsenal', P.a);
+    this.darken(true, 400);
+    sfx('siren');
+    const charging = caster.castStart(P.a, { rise: .8, ms: 700, swirl: 110 });
+    const sky = mid.clone().lerp(caster.feet(), .3).setY(12);
+    const rift = makeRift(P);
+    rift.position.copy(sky);
+    rift.scale.setScalar(.01);
+    this.scene.add(rift);
+    this.cinema(V(mid.x * .3, 10, 20), sky.clone().add(V(0, -4, 0)));
+    sfx('rumble');
+    await tween(700, (k, t) => { rift.scale.setScalar(k * 5.5); rift.userData.spin(t * 2); }, ease.outBack);
+    await charging;
+    const n = Math.min(14, targets.length * 2 + 6);
+    const swords = Array.from({ length: n }, (_, i) => {
+      const s = giantSword(P, .01, gold);
+      s.userData = { a: i / n * Math.PI * 2, r: rand(3.5, 5.5) };
+      s.position.copy(sky);
+      this.scene.add(s);
+      return s;
+    });
+    // saem da fenda e formam uma coroa girando
+    sfx('whoosh');
+    await tween(1000, (k, t) => {
+      swords.forEach((s, i) => {
+        const q = Math.min(1, Math.max(0, k * 1.6 - i / n * .6));
+        const a = s.userData.a + t * 1.6;
+        s.position.set(sky.x + Math.cos(a) * s.userData.r * q, sky.y - 1.5 - q * 2.5, sky.z + Math.sin(a) * s.userData.r * q * .7);
+        s.scale.setScalar(.01 + q * .54);
+        s.rotation.y = a;
+      });
+      rift.userData.spin(2 + t * 3);
+    }, ease.outCubic);
+    this.cinema(V(mid.x * .4 + (caster.side ? 1.5 : -1.5), 3.6, 12), mid.clone().add(V(0, 1.2, 0)));
+    const stuck = [];
+    await Promise.all(swords.map(async (s, j) => {
+      const ti = j % targets.length, f = targets[ti];
+      const first = j < targets.length;
+      await wait(j * 95);
+      const aim = f.feet().add(first ? V(rand(-.2, .2), 0, rand(.1, .3)) : V(rand(-1.6, 1.6), 0, rand(-1.4, 1)));
+      aim.y = -.9;
+      const from = s.position.clone();
+      s.quaternion.setFromUnitVectors(V(0, -1, 0), aim.clone().sub(from).normalize());
+      sfx('whoosh');
+      await tween(240, k => s.position.lerpVectors(from, aim, k), ease.inQuad);
+      const at = aim.clone().setY(0);
+      sfx(first ? 'slam' : 'clang');
+      this.shockwave(at, P.a, first ? 4 : 2.4, 450);
+      this.sparks.burst(at.clone().setY(.3), 24, { speed: 9, colors: ['#ffffff', P.a], life: .4, gravity: 8, len: .05 });
+      this.dust(at, 14, .7);
+      this.scar(at, 'crack', first ? 1.8 : 1.1);
+      if (first) { this.impact(f.chest(), .9); for (let h = 0; h < salvo; h++) onHit(ti, h); }
+      stuck.push(s);
+    }));
+    if (hits > 1) {
+      // a colossal
+      this.cinema(V(mid.x * .2, 6, 18), mid.clone().add(V(0, 4, 0)));
+      const big = giantSword(P, .01, gold);
+      big.position.copy(sky);
+      this.scene.add(big);
+      sfx('incoming');
+      const hang = sky.clone().setY(sky.y - 6.5);
+      await tween(650, (k, t) => { big.scale.setScalar(.01 + k * 1.49); big.position.lerpVectors(sky, hang, k); big.rotation.y = (1 - k) * 3; rift.userData.spin(5 + t * 4); }, ease.outCubic);
+      await wait(180);
+      const land = mid.clone().setY(-1.4);
+      await tween(300, k => big.position.lerpVectors(hang, land, k), ease.inQuart);
+      sfx('bigExplosion'); sfx('slam');
+      this.flash(gold ? '#fff3c4' : '#ffd0d8', .8, 500);
+      this.shockwave(mid, P.a, 16, 900, 2.6);
+      this.shockwave(mid, '#ffffff', 9, 600, 2);
+      this.debris(mid.clone().setY(.4), 26, { speed: 11 });
+      this.dust(mid, 70, 1.8);
+      this.particles.burst(mid.clone().setY(.6), 180, { speed: 13, colors: [P.a, '#ffffff', P.b], size: .16, life: 1, gravity: 5, up: 3 });
+      this.scar(mid, 'crater', 3);
+      this.impact(mid.clone().setY(1), 2);
+      this.shake(1.8);
+      targets.forEach((_, i) => onHit(i, hits - 1));
+      stuck.push(big);
+      await wait(500);
+    }
+    // as lâminas afundam e a fenda fecha
+    await tween(500, k => {
+      rift.scale.setScalar(5.5 * (1 - k));
+      for (const s of stuck) s.position.y -= .08;
+    });
+    stuck.forEach(dispose);
+    dispose(rift);
+    cine(false);
+    this.cinema(null);
+    this.darken(false, 400);
+    await caster.castEnd();
+  },
+});
+
+/* Títulos de cinema nos golpes que já existiam. */
+for (const [key, title, sub] of [['deathDance', 'DANÇA DA MORTE', 'espirais por toda a arena'], ['celestialStorm', 'CELESTIAL', 'não há escapatória']]) {
+  const base = ONYX_AOE[key];
+  ONYX_AOE[key] = async function (caster, targets, onHit, hits, ability = {}) {
+    const gold = key === 'celestialStorm' || ability.gold;
+    cine(true, gold && key === 'deathDance' ? 'DANÇA DOS CÉUS CAÍDOS' : title, sub, gold ? GOLD : CRIMSON);
+    try { await base.call(this, caster, targets, onHit, hits, ability); } finally { cine(false); }
+  };
 }

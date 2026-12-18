@@ -18,7 +18,7 @@ import { Fighter } from './fighter.js';
 import { drawnFace } from './heroes3d.js';
 import { POWERS, PowerTools } from './powers.js';
 import { StageParts, SCAR_OF, BUG_POWERS, BUG_AOE } from './stage.js';
-import { ONYX_POWERS, ONYX_AOE } from './onyx.js';
+import { ONYX_POWERS, ONYX_AOE, onyxReset } from './onyx.js';
 import { THEMES, themeById, mergeStatic } from './themes.js';
 import { PRESETS, AutoQuality } from './quality.js';
 import {
@@ -735,6 +735,7 @@ export class Arena {
     if (this.assists) { for (const f of this.assists) f.remove(); this.assists.clear(); }
     for (const f of this.squad) f.remove();
     this.squad.clear();
+    onyxReset(this); // cenário do Onyx e barras de cinema
     for (const o of this.bossProps) dispose(o);
     this.bossProps.length = 0;
     this.printers?.forEach(p => dispose(p));

@@ -56,6 +56,8 @@ No menu, clique em **📖 Modo História** e escolha o protagonista: qualquer um
 - **Guarda**: recebe 30% menos dano até levar 3 golpes (ou 1 supremo) na mesma rodada. Aí a guarda quebra e ele fica vulnerável até o fim da rodada seguinte, recebendo 25% a mais.
 - **Fase Celestial** (abaixo de 40%): fica invulnerável por 2 rodadas e os botões viram **Esquiva / Escudo / Cobertura / Rebobinar**. Se ninguém cair, vem o **Contra-Ataque Final**: ele perde a vez, fica vulnerável e o time ganha +4✦.
 
+**Poderes de cinema.** Os golpes grandes do Onyx têm barras pretas, título na tela e várias tomadas de câmera. Ele dispara o **Olhar Aniquilador** (um laser que sai do elmo e varre o time), chama a **Tempestade Rubra** (dois raios em cada um) e, como especial, ergue o **Sol Negro**, que cai e explode em cima do time. O Exaltado tem o **Juízo das Mil Lâminas** (uma coroa de espadas gigantes sai de uma fenda no céu, e a última, colossal, cai no meio de todos), o **Raio Celestial** e a **Supernova Insana** (três estrelas que viram uma só). A arena também muda: na fúria o Onyx abre o **Reino Rubro** (céu rachado, um olho gigante e monolitos de obsidiana flutuando), e na fase Celestial o céu vira o **Cosmos Partido** (galáxia, planeta anelado e colunas de mármore).
+
 O Final Verdadeiro dá o título **⚫ Sobrevivente do Celestial**, a variante **Obsidiana** para a carta que você usou e libera o Onyx Exaltado no modo **⚔️ Boss**. O progresso fica salvo no navegador.
 
 O Onyx e o ParçaOS são criações deste jogo: o modelo 3D, os golpes e as falas foram feitos do zero.

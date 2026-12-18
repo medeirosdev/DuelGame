@@ -22,7 +22,7 @@ import { rollChest, openChest, cancelChest, collection, addCards, spendCards, TI
 import { powerCard } from './cardart.js';
 import { CHOICES, ORDER, PRESETS, savedChoice, saveChoice, guessLevel } from './quality.js';
 import { tween } from './util.js';
-import { breakBanner, celestialRing } from './onyx.js';
+import { breakBanner, celestialRing, onyxDomain } from './onyx.js';
 import { createStory } from './story.js';
 
 const $ = sel => document.querySelector(sel);
@@ -3061,6 +3061,7 @@ async function bossDeaths(run) {
     arena.fighters[1]?.onyxAngry();
     log(`<b>${boss.char.name}</b> despertou: +${rage.atk} de ATK e especiais a cada ${rage.specialEvery} turnos.`);
     await arena.playAwaken(arena.fighters[1]); check(run);
+    if (boss.char.look.onyx) { await onyxDomain(arena, 'crimson'); check(run); }
     renderHUD();
   }
   const said = (boss.char.taunts || []).filter(t => !game.taunted?.has(t) && boss.hp > 0 && boss.hp < boss.maxHp * t.below);
@@ -3076,6 +3077,7 @@ async function bossDeaths(run) {
     celestialRing(arena, true);
     sfx('siren');
     await arena.playAwaken(arena.fighters[1]); check(run);
+    await onyxDomain(arena, 'cosmos'); check(run);
     renderHUD();
   }
   if (boss.hp <= 0 || game.fled) await bossOver(true, run);
