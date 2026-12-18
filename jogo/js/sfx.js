@@ -171,6 +171,12 @@ const sounds = {
   shout()   { tone('sawtooth', 196, 392, .16, .16); tone('sawtooth', 247, 494, .16, .12, .02); tone('sine', 110, 38, .5, .6, .08); burst('lowpass', 2600, 200, .35, .5, .08); },
   shutter() { burst('highpass', 3000, 6000, .05, .5); tone('square', 1600, 700, .04, .15); burst('highpass', 2500, 5000, .06, .4, .1); },
   osError() { tone('triangle', 494, 494, .1, .2); tone('triangle', 370, 350, .26, .22, .1); },
+  // Modo História
+  roar()    { tone('sawtooth', 70, 38, 1.4, .5); tone('square', 92, 46, 1.3, .18, .05); burst('lowpass', 600, 60, 1.5, .8); burst('bandpass', 180, 90, 1.2, .4, .1, 4); },
+  blip()    { tone('square', 620 + Math.random() * 120, 600, .035, .035); },
+  chapter() { tone('sine', 98, 98, 1.6, .35); [196, 247, 294, 392].forEach((f, i) => tone('triangle', f, f, 1.1, .09, .15 + i * .14)); burst('lowpass', 900, 80, 1.4, .3); },
+  seal()    { [784, 988, 1175, 1568].forEach((f, i) => tone('sine', f, f, .6, .14, i * .09)); burst('highpass', 4000, 9000, .5, .12, .2); },
+  choice()  { tone('triangle', 330, 440, .12, .14); tone('triangle', 440, 660, .14, .1, .08); },
   win()     { [523, 659, 784, 1046, 1318].forEach((f, i) => tone('triangle', f, f, .4, .2, i * .12)); },
   lose()    { [392, 349, 311, 261].forEach((f, i) => tone('triangle', f, f * .98, .5, .18, i * .2)); },
 };

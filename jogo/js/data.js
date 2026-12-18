@@ -808,12 +808,102 @@ export const BOSSES = [
         desc: 'Um furacão de janelas acerta três vezes e leva 2✦ de cada um.' },
     ],
   },
+  /* ---- Modo História. `story`: só aparece na campanha; `locked`: só depois de vencer o final verdadeiro.
+     flee: não morre, foge com 1 de vida · stagger: guarda que reduz o dano até levar 3 golpes (ou um
+     supremo) na mesma rodada · celestial: fase invulnerável em que o time só se defende · taunts: falas
+     que aparecem em letras vermelhas no meio da tela. */
+  {
+    id: 'onyx',
+    boss: true,
+    hero: true,
+    story: true,
+    name: 'Onyx',
+    title: 'O Deus Insano',
+    cardPos: '50% 25%',
+    element: 'chefe',
+    colors: { primary: '#15101d', secondary: '#ff2a4a', accent: '#9b5cff' },
+    look: { onyx: true, scale: 1.35 },
+    difficulty: 5,
+    hp: 780, atk: 21, def: 11,
+    specialEvery: 3,
+    flee: true,
+    enrage: { below: .5, atk: 4, specialEvery: 2, actions: 2, title: 'FÚRIA DO DEUS INSANO', desc: 'passou a agir duas vezes', voice: 'CHEGA DE JOGUINHOS! CONTEMPLEM A VERDADEIRA DANÇA DA MORTE!' },
+    taunts: [
+      { below: .8, text: 'VOCÊS SÃO OS VENCEDORES DO TORNEIO DE FORMIGAS?!' },
+      { below: .25, text: 'EU SOU O CÓDIGO PRIMEIRO! VOCÊS SÃO SÓ UMA VERSÃO!' },
+    ],
+    passive: { name: 'Tirano de Obsidiana', desc: 'Recebe 15% menos dano e não tem fraqueza. Abaixo de 50% de vida age duas vezes por rodada. Cada Estandarte da Loucura dá +4 de ATK até alguém quebrar.', mods: { reduction: .15 } },
+    abilities: [
+      { id: 'corte-obsidiana', name: 'Corte de Obsidiana', kind: 'attack', target: 'one', weight: 3, power: 23, vfx: 'obsidianSlash',
+        effect: { type: 'burn', chance: 1, turns: 2, dmg: 6 },
+        desc: 'Uma meia-lua vermelha corta o alvo e deixa a ferida queimando.' },
+      { id: 'estandarte-loucura', name: 'Estandarte da Loucura', kind: 'buff', target: 'self', weight: 2, atk: 4, max: 3, vfx: 'madBanner', breakable: true,
+        desc: 'Finca um estandarte do olho aberto: +4 ATK enquanto ninguém gastar uma ação para quebrar.' },
+      { id: 'estilhacos', name: 'Chuva de Estilhaços', kind: 'attack', target: 'all', weight: 2, power: 9, vfx: 'shardRain',
+        effect: { type: 'drainAll', amount: 1 },
+        desc: 'Lascas de obsidiana caem no time inteiro e roubam 1✦ de cada um.' },
+      { id: 'esmagamento', name: 'Esmagamento de Armadura', kind: 'attack', target: 'all', weight: 2, power: 12, vfx: 'armorSlam',
+        effect: { type: 'stun', chance: .2 },
+        desc: 'Salta e afunda o chão da arena. 20% de chance de atordoar cada um.' },
+      { id: 'olhar-tirano', name: 'Sentença do Tirano', kind: 'attack', target: 'support', weight: 2, power: 24, vfx: 'obsidianSlash',
+        desc: 'Ignora o tanque e corta o suporte mais fraco.' },
+    ],
+    specials: [
+      { id: 'danca-morte', name: 'Dança da Morte', kind: 'attack', target: 'all', power: 10, hits: 2, vfx: 'deathDance', ult: true,
+        effect: { type: 'weaken', amount: .25 },
+        desc: 'Gira no centro da arena soltando espirais de projéteis. Quem é atingido causa 25% menos no próximo golpe.' },
+    ],
+  },
+  {
+    id: 'onyx-exaltado',
+    boss: true,
+    hero: true,
+    locked: true,
+    name: 'Onyx Exaltado',
+    title: 'O Deus Insano · Santuário',
+    cardPos: '50% 25%',
+    element: 'chefe',
+    colors: { primary: '#0b0716', secondary: '#ffd36a', accent: '#9b5cff' },
+    look: { onyx: true, exalted: true, scale: 1.45 },
+    difficulty: 5,
+    hp: 1250, atk: 22, def: 12,
+    actions: 2,
+    specialEvery: 3,
+    stagger: { reduction: .3, hits: 3, bonus: .25 },
+    celestial: { below: .4, turns: 2,
+      move: { id: 'celestial', name: 'CELESTIAL', kind: 'attack', target: 'all', power: 11, vfx: 'celestialStorm', ult: true,
+        desc: 'Quatro portais estelares disparam espirais de luz e trevas.' } },
+    taunts: [
+      { below: .75, text: 'BRINQUEDOS QUEBRADOS! EU VOU DELETAR VOCÊS DA MEMÓRIA!' },
+      { below: .5, text: 'SINTAM O PESO DE MIL VERSÕES APAGADAS!' },
+      { below: .1, text: 'NÃO... ISSO NÃO PODE SER! EU SOU UM DEUS! EU—' },
+    ],
+    passive: { name: 'Postura Exaltada', desc: 'Age duas vezes por rodada e não se atordoa. Recebe 30% menos dano até levar 3 golpes (ou um supremo) na mesma rodada: aí a guarda quebra e ele fica vulnerável. Aos 40% de vida entra na fase CELESTIAL.', mods: { stunImmune: true } },
+    abilities: [
+      { id: 'lamina-deus', name: 'Lâmina do Deus Insano', kind: 'attack', target: 'one', weight: 3, power: 25, pierce: .4, vfx: 'godBlade',
+        desc: 'Uma espada de luz do tamanho de um prédio. Ignora 40% da defesa.' },
+      { id: 'tres-aneis', name: 'Fúria dos Três Anéis', kind: 'attack', target: 'all', weight: 2, power: 7, hits: 3, vfx: 'threeRings',
+        desc: 'Três anéis dourados abrem em espiral e acertam o time inteiro.' },
+      { id: 'decreto', name: 'Decreto de Deleção', kind: 'attack', target: 'richest', weight: 2, power: 30, vfx: 'deletionDecree',
+        desc: 'Um carimbo de luz cai em quem tem mais energia guardada.' },
+      { id: 'estilhacos-x', name: 'Chuva de Estilhaços', kind: 'attack', target: 'all', weight: 1, power: 9, vfx: 'shardRain',
+        effect: { type: 'drainAll', amount: 1 },
+        desc: 'Lascas de luz caem no time e roubam 1✦ de cada um.' },
+    ],
+    specials: [
+      { id: 'danca-exaltada', name: 'Dança dos Céus Caídos', kind: 'attack', target: 'all', power: 11, hits: 2, vfx: 'deathDance', gold: true, ult: true,
+        effect: { type: 'weaken', amount: .25 },
+        desc: 'A Dança da Morte, agora em ouro: espirais que enfraquecem o próximo golpe de cada um.' },
+    ],
+  },
 ];
 
 const CUSTOM = new Map(); // cartas criadas pelo jogador (creator.js)
 export const setCustom = list => { CUSTOM.clear(); for (const c of list) CUSTOM.set(c.id, c); };
 export const customCards = () => [...CUSTOM.values()];
-export const byId = id => CHARACTERS.find(c => c.id === id) || CUSTOM.get(id);
+const EXTRA = new Map(); // cartas montadas pelo Modo História (Sombras de Obsidiana)
+export const addStoryCard = c => { EXTRA.set(c.id, c); return c; };
+export const byId = id => CHARACTERS.find(c => c.id === id) || CUSTOM.get(id) || EXTRA.get(id);
 export const bossById = id => BOSSES.find(b => b.id === id);
 export const photoUrl = c => c.art || PHOTO_DIR + c.photo;
 

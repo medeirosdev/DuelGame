@@ -20,6 +20,7 @@ Abra <http://localhost:8765/jogo/>. Abrir o `index.html` direto do disco não fu
 
 | Modo | Onde | Como é |
 | --- | --- | --- |
+| 📖 Modo História | Sozinho | Campanha de cerca de 1 hora com qualquer carta como protagonista. Ver abaixo |
 | X1 | CPU, mesmo PC ou online | 3 cartas contra 3 |
 | 2x2 | Online | 8 cartas em campo, em duplas |
 | 🗼 Torre | Sozinho | 7 andares seguidos com o mesmo time. Entre um e outro o time recupera só 25% da vida e você escolhe 1 de 3 bênçãos. Chegar ao topo garante um baú Épico, Lendário ou Mítico |
@@ -29,6 +30,35 @@ Abra <http://localhost:8765/jogo/>. Abrir o `index.html` direto do disco não fu
 
 A cada 4 rodadas cai uma **caixa misteriosa** no meio da arena. Abrir gasta a ação: pode ser cura, energia, escudo ou uma bomba.
 Os golpes grandes deixam **cicatrizes** no chão (queimado, rachadura, cratera, vidro) que ficam até o fim da luta.
+
+## Modo História: A Crônica da Coroa Quebrada
+
+No menu, clique em **📖 Modo História** e escolha o protagonista: qualquer uma das 28 cartas. São 12 capítulos em 4 atos, mais 2 secretos, com cenas de diálogo entre as lutas (clique, Espaço ou Enter para avançar; **Pular cena** pula as falas, mas não as escolhas).
+
+- **Lutas Turbo**: cada lado tem 65% da vida, começa com 4✦ e ganha +3✦ por turno. Nas lutas de chefe a vida do chefe não muda.
+- **Protagonista dinâmico**: cada carta tem uma personalidade (ambiciosa, caótica, honrada, pragmática ou animal, que fala por tradução) e o texto muda com ela. Se o herói for alguém que seria chefe de um capítulo, quem aparece no lugar é a **Sombra de Obsidiana** dele.
+- **Aliados**: em várias lutas um parceiro vai no banco para liberar combos em dupla. Nas lutas de chefe ele entra no time.
+- **Eventos no meio da luta**: o Thiago derruba o poste no píer, o Paulo chama o carro, a Vovó Nita entra para limpar o dreno, a coroa do Lord V é roubada e outros.
+- **Arenas novas**: Píer da Orla Neon, Cozinha Vulcânica & Ferro-Velho, Torre das Engrenagens Quebradas, Castelo de Obsidiana e A Adega Celestial.
+
+**Selos de Rebelião.** Três escolhas da campanha abrem a rota secreta:
+
+| Selo | Como conseguir |
+| --- | --- |
+| ✋ Recusa | Recusar o suborno do EconoGui (Capítulo 1) |
+| 📜 Verdade | Aceitar o fio da Vovó Nita (Capítulo 4) e ouvir as últimas palavras do Honrado sem pular a cena (Capítulo 6) |
+| ⏳ Tempo | Aceitar a Engrenagem da Madame Tique-Taque e vencer o John Doe Corrompido sem jogar cartas de cura (Capítulo 10) |
+
+**Onyx, o Deus Insano** (Capítulo 12, 780 de vida). Recebe 15% menos dano. Ergue **Estandartes da Loucura** (+4 ATK cada): gaste a ação de uma carta em **🚩 Quebrar o estandarte** para tirar o bônus. Abaixo de 50% entra na fúria: duas ações por rodada e a Dança da Morte a cada 2 turnos, que enfraquece o time. Com 1 de vida ele foge para a Adega. Vencer dá o título **👑 Regicida** e um baú Lendário. Sem os três Selos a história termina no **Final A: O Trono Vazio**; dá para voltar a qualquer capítulo pela tela da campanha.
+
+**Rota secreta.** Com os três Selos abrem o Capítulo 13 (um duelo de honra de 3 rodadas contra o Honrado, só com o golpe grátis e o supremo; ele dá ao time 15% de redução de dano) e o final contra o **Onyx Exaltado** (1250 de vida, duas ações por rodada, +4✦ por turno para o time):
+
+- **Guarda**: recebe 30% menos dano até levar 3 golpes (ou 1 supremo) na mesma rodada. Aí a guarda quebra e ele fica vulnerável até o fim da rodada seguinte, recebendo 25% a mais.
+- **Fase Celestial** (abaixo de 40%): fica invulnerável por 2 rodadas e os botões viram **Esquiva / Escudo / Cobertura / Rebobinar**. Se ninguém cair, vem o **Contra-Ataque Final**: ele perde a vez, fica vulnerável e o time ganha +4✦.
+
+O Final Verdadeiro dá o título **⚫ Sobrevivente do Celestial**, a variante **Obsidiana** para a carta que você usou e libera o Onyx Exaltado no modo **⚔️ Boss**. O progresso fica salvo no navegador.
+
+O Onyx e o ParçaOS são criações deste jogo: o modelo 3D, os golpes e as falas foram feitos do zero.
 
 ## Extras
 
@@ -230,6 +260,7 @@ Os itens ficam em `js/items.js`. Para criar um novo, copie uma entrada e combine
 - `js/themes.js`: as arenas temáticas (céu, piso, luz e cenário).
 - `js/game.js`: turnos, dano, IA da CPU e interface.
 - `js/modes.js`: Torre, Draft e Torneio. `js/rules.js`: as regras malucas do draft.
+- `js/story.js`: o Modo História (roteiro, cenas, selos e finais). `js/onyx.js`: o Onyx (modelo e golpes). `js/storyarenas.js`: as 5 arenas da campanha.
 - `js/stage.js`: cicatrizes, caixa misteriosa, balões de fala e o Bug. `js/glitch.js`: a tela invadida.
 - `js/skins.js` e `js/skinparts.js`: variantes. `js/creator.js`: criador de carta.
 - `js/stats.js`: Hall da Fama e títulos. `js/narrator.js`: narração. `js/emotes.js`: emotes. `js/photo.js`: modo foto.

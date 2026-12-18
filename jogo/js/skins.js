@@ -41,8 +41,21 @@ export const SKINS = [
   { id: 'anderson-neon', char: 'anderson', name: 'Anderson Neon', title: 'RGB dá mais FPS', icon: '🌈', color: '#2af0ff',
     look: { hair: '#2af0ff', hairStyle: 'spiky', top: { type: 'hoodie', color: '#14101f' }, pants: '#14101f', neon: '#ff2fd0', extras: ['neon', 'shades', 'powerCord'] }, colors: { primary: '#5a0f8a', secondary: '#2af0ff', accent: '#ff2fd0' } },
 ];
-export const skinById = id => SKINS.find(s => s.id === id);
-export const skinsOf = charId => SKINS.filter(s => s.char === charId);
+/* Variante Obsidiana: prêmio do Final Verdadeiro do Modo História, vale para qualquer carta. */
+const obsidian = new Map();
+function obsidianOf(charId) {
+  const c = byId(charId);
+  if (!c) return undefined;
+  if (!obsidian.has(charId)) obsidian.set(charId, {
+    id: `obsidiana-${charId}`, char: charId, name: `${c.name} de Obsidiana`, title: 'Sobrevivente do Celestial', icon: '⚫', color: '#ff2a4a', story: true,
+    look: { shade: true }, colors: { primary: '#1a0a14', secondary: '#ff2a4a', accent: '#ffd84a' },
+  });
+  return obsidian.get(charId);
+}
+export const skinById = id => SKINS.find(s => s.id === id) || (typeof id === 'string' && id.startsWith('obsidiana-') ? obsidianOf(id.slice(10)) : undefined);
+/* As de baú, mais a Obsidiana de quem já ganhou. */
+export const skinsOf = charId => [...SKINS.filter(s => s.char === charId), ...(load().own.includes(`obsidiana-${charId}`) ? [obsidianOf(charId)] : [])];
+export const allSkins = () => [...SKINS, ...load().own.filter(id => id.startsWith('obsidiana-')).map(skinById).filter(Boolean)];
 
 /* O personagem vestido. Guarda o resultado: a luta compara personagens por referência. */
 const made = new Map();
@@ -61,6 +74,13 @@ const load = () => {
 const store = x => { try { localStorage.setItem(KEY, JSON.stringify(x)); } catch { /* sem storage */ } };
 
 export const ownedSkins = () => load().own;
+export function grantSkin(id) {
+  const s = skinById(id);
+  if (!s) return null;
+  const x = load();
+  if (!x.own.includes(id)) { x.own.push(id); store(x); }
+  return s;
+}
 export function wearing(charId) { const { own, on } = load(); return own.includes(on[charId]) ? on[charId] : null; }
 export function wear(charId, skinId) { const x = load(); if (skinId) x.on[charId] = skinId; else delete x.on[charId]; store(x); }
 export const outfits = ids => Object.fromEntries(ids.map(id => [id, wearing(id)]).filter(([, s]) => s));

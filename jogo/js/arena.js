@@ -18,6 +18,7 @@ import { Fighter } from './fighter.js';
 import { drawnFace } from './heroes3d.js';
 import { POWERS, PowerTools } from './powers.js';
 import { StageParts, SCAR_OF, BUG_POWERS, BUG_AOE } from './stage.js';
+import { ONYX_POWERS, ONYX_AOE } from './onyx.js';
 import { THEMES, themeById, mergeStatic } from './themes.js';
 import { PRESETS, AutoQuality } from './quality.js';
 import {
@@ -741,6 +742,8 @@ export class Arena {
     this.setTargets([]);
     this.wide = false;
     this.box = null; // estava em bossProps
+    this.madBanners = [];
+    this.celestialFx = null;
     this.clearScars();
     this.decals.clear();
     this.cinemaShot = null;
@@ -4433,7 +4436,8 @@ export class Arena {
         break;
       }
       default:
-        if (BUG_AOE[ability.vfx]) await BUG_AOE[ability.vfx].call(this, caster, targets, onHit, hits);
+        if (BUG_AOE[ability.vfx]) await BUG_AOE[ability.vfx].call(this, caster, targets, onHit, hits, ability);
+        else if (ONYX_AOE[ability.vfx]) await ONYX_AOE[ability.vfx].call(this, caster, targets, onHit, hits, ability);
         else targets.forEach((_, i) => onHit(i, 0));
     }
     if (caster.posing && ability.ult) await caster.castEnd();
@@ -5229,4 +5233,4 @@ export class Arena {
 }
 
 Object.assign(Arena.prototype, PowerTools, StageParts);
-Object.assign(POWERS, BUG_POWERS);
+Object.assign(POWERS, BUG_POWERS, ONYX_POWERS);

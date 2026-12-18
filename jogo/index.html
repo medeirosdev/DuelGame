@@ -43,6 +43,7 @@
       <p class="tagline">Escolha uma carta, invoque seu amigo na arena e acabe com o outro na base do raio e do meteoro.</p>
       <div class="menu">
         <button class="btn btn-primary" data-start="cpu">Jogar contra a CPU</button>
+        <button class="btn btn-story" data-story type="button">📖 Modo História <small>A Crônica da Coroa Quebrada</small></button>
         <div class="menu-group"><h2>Sozinho</h2><div>
           <button class="btn" data-tower type="button">🗼 Torre</button>
           <button class="btn" data-draft type="button">🎰 Draft caótico</button>
@@ -189,6 +190,24 @@
   </section>
 
   <!-- ESCOLHA DE UMA ENTRE VÁRIAS (torre, draft) ---------------------------->
+  <!-- MODO HISTÓRIA ------------------------------------------------------->
+  <section class="screen" id="screen-story" hidden>
+    <div class="team-wrap story-wrap">
+      <p class="eyebrow">📖 Modo História</p>
+      <h2 class="team-title story-title">A Crônica da Coroa Quebrada</h2>
+      <p class="equip-sub" id="story-sub"></p>
+      <div class="menu-actions story-actions">
+        <button class="btn btn-primary" id="story-go" type="button">Continuar</button>
+        <button class="btn" id="story-new" type="button">Nova campanha</button>
+        <button class="btn" data-menu type="button">Sair para o menu</button>
+      </div>
+      <div class="story-body">
+        <aside class="story-hero" id="story-hero"></aside>
+        <ol class="story-chapters" id="story-chapters"></ol>
+      </div>
+    </div>
+  </section>
+
   <section class="screen" id="screen-choice" hidden>
     <div class="team-wrap choice-wrap">
       <p class="eyebrow" id="choice-eyebrow"></p>

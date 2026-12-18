@@ -448,4 +448,8 @@ const gamer = {
 };
 
 export const THEMES = [cosmic, office, waterfall, throne, gamer];
-export const themeById = id => THEMES.find(t => t.id === id) || cosmic;
+/* Arenas extras (as do Modo História, em storyarenas.js) entram aqui e não aparecem na escolha comum. */
+const EXTRA = [];
+export const addThemes = list => { EXTRA.push(...list); };
+export const themeById = id => THEMES.find(t => t.id === id) || EXTRA.find(t => t.id === id) || cosmic;
+export { piece, sky, floorRings, std as themeMat, screenTexture };

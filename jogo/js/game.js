@@ -12,7 +12,7 @@ import { createDuo } from './duo.js';
 import { createModes } from './modes.js';
 import { createCreator, loadCustom } from './creator.js';
 import { createPhoto } from './photo.js';
-import { SKINS, skinned, skinsOf, ownedSkins, wearing, wear, outfits, validOutfits, rollSkin } from './skins.js';
+import { SKINS, allSkins, skinned, skinsOf, ownedSkins, wearing, wear, outfits, validOutfits, rollSkin } from './skins.js';
 import { EMOTES, emoteById } from './emotes.js';
 import { narrate, quiet, speak, canSpeak, isVoiceOn, setVoice } from './narrator.js';
 import { popupAttack, clearPopups, screenHack, scrambleButtons, crashScreen } from './glitch.js';
@@ -22,6 +22,8 @@ import { rollChest, openChest, cancelChest, collection, addCards, spendCards, TI
 import { powerCard } from './cardart.js';
 import { CHOICES, ORDER, PRESETS, savedChoice, saveChoice, guessLevel } from './quality.js';
 import { tween } from './util.js';
+import { breakBanner, celestialRing } from './onyx.js';
+import { createStory } from './story.js';
 
 const $ = sel => document.querySelector(sel);
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -302,6 +304,8 @@ function leaveBattle() {
   creator.close();
   clearPopups();
   screenHack(null);
+  story.close();
+  document.querySelector('.boss-voice')?.remove();
   document.body.classList.remove('in-battle', 'boss-mode');
   document.querySelectorAll('.screen').forEach(x => { x.hidden = true; });
   for (const id of ['#hud', '#quit', '#spectator', '#roulette', '#skin-pop']) $(id).hidden = true;
@@ -533,8 +537,9 @@ function showAlbum() {
   $('#album').innerHTML = order.map(c => powerCard(c, { count: all[c.id], locked: !all[c.id] })).join('');
   for (const el of $('#album').children) if (!el.classList.contains('is-locked')) attachTilt(el);
   const own = ownedSkins();
-  $('#album-skins-sub').textContent = `${own.length} de ${SKINS.length}. Saem dos baús, junto com as cartas.`;
-  $('#album-skins').replaceChildren(...SKINS.map(x => {
+  const skins = allSkins();
+  $('#album-skins-sub').textContent = `${own.length} de ${skins.length}. Saem dos baús, junto com as cartas.`;
+  $('#album-skins').replaceChildren(...skins.map(x => {
     const card = makeCard(skinned(byId(x.char), x.id)), has = own.includes(x.id);
     card.classList.toggle('is-locked', !has);
     const box = document.createElement('div');
@@ -833,7 +838,7 @@ function pickCard(side, { cancelable = false } = {}) {
 
 /* `extras` (2x2) troca o botão de trocar carta pelas ajudas da dupla;
    `canHeal` libera a cura quando um aliado precisa. */
-function pickAbility(side, { extras = null, canHeal = false } = {}) {
+function pickAbility(side, { extras = null, canHeal = false, only = null } = {}) {
   const p = game.players[side];
   const u = p.unit;
   return new Promise(done => {
@@ -851,7 +856,7 @@ function pickAbility(side, { extras = null, canHeal = false } = {}) {
     renderDeck();
     box.innerHTML = '';
     setPrompt(game.mode === 'boss' || game.mode === 'duo' ? `${u.char.name}: escolha um poder` : p.isMe ? 'Escolha um poder' : `${p.name}: escolha um poder`);
-    u.char.abilities.forEach((a, i) => {
+    (only || u.char.abilities).forEach((a, i) => {
       const b = document.createElement('button');
       b.className = `ability${a.ult ? ' is-ult' : ''}`;
       b.type = 'button';
@@ -867,7 +872,7 @@ function pickAbility(side, { extras = null, canHeal = false } = {}) {
       const maxed = a.kind === 'buff' && u.buffs >= a.max;
       const barred = !allowed(side, a);
       b.disabled = cost > p.energy || (fullHp && !(a.cleanse && ailing(u))) || maxed || barred;
-      if (barred) b.title = 'Regra da luta: só golpe supremo';
+      if (barred) b.title = game.mod?.basicUlt ? 'Duelo de honra: só o golpe grátis e o supremo' : 'Regra da luta: só golpe supremo';
       else if (cost > p.energy) b.title = `Precisa de ${cost}✦ de energia`;
       else if (maxed) b.title = 'Já está no máximo';
       else if (b.disabled) b.title = 'A vida já está cheia';
@@ -883,7 +888,7 @@ function pickAbility(side, { extras = null, canHeal = false } = {}) {
       box.append(b);
     });
     // combos em dupla com quem está vivo no time
-    for (const ca of availableCombos(side)) {
+    for (const ca of only ? [] : availableCombos(side)) {
       const b = document.createElement('button');
       b.className = 'ability is-combo';
       b.type = 'button';
@@ -1315,6 +1320,7 @@ async function playPowerCard(side, deck, i, run, { who = game.players[side].name
   renderHUD();
   log(`<b>${who}</b> jogou ${card.icon} <b>${card.name}</b>.`);
   await showPowerCard(card, who, side); check(run);
+  if (card.kind === 'cura' && game.players[side].isMe) game.healCards = (game.healCards || 0) + 1;
   const { fx } = card, u = game.players[side].unit, foeSide = 1 - side, foe = game.players[foeSide].unit;
   const color = CARD_KINDS[card.kind].color;
   const at = arena.fighters[card.target === 'foe' ? foeSide : side];
@@ -1393,6 +1399,7 @@ async function revenge(side, u, run) {
 
 /* Regra "só golpe supremo": o resto dos ataques só vale quando nenhum supremo dá. */
 function allowed(side, a) {
+  if (game.mod?.basicUlt) return !a.cost || !!a.ult;
   if (!game.mod?.onlyUlt || a.kind !== 'attack' || a.ult) return true;
   const p = game.players[side];
   return a.cost === 0 && !p.unit.char.abilities.some(x => x.ult && costOf(p.unit, x) <= p.energy);
@@ -1426,7 +1433,7 @@ function damage(att, def, ability, { shielded = false, random = true } = {}) {
   const m = att.mods, dm = def.mods;
   const hits = ability.hits || 1;
   const boost = att.boost || {};
-  const pierce = Math.min(1, (m.pierce || 0) + (boost.pierce || 0));
+  const pierce = Math.min(1, (m.pierce || 0) + (boost.pierce || 0) + (ability.pierce || 0));
   const base = Math.max(2, ability.power * att.atk / 12 - def.def * .6 * (1 - pierce) / hits) + (boost.flat || 0) / hits;
   const eff = elementMult(att, def);
   let mult = 1 + (m.dmg || 0) + aura(att, 'teamDmg');
@@ -1434,6 +1441,8 @@ function damage(att, def, ability, { shielded = false, random = true } = {}) {
   if (m.grudge) mult *= 1 + m.grudge * (1 - att.hp / att.maxHp);
   if (m.streak) mult *= 1 + Math.min(RULES.streakMax, m.streak * att.streak);
   if (def.frozen) mult *= RULES.shatter;
+  const guard = def === game.boss && def.char.stagger;
+  if (guard) mult *= game.staggered ? 1 + guard.bonus : 1 - guard.reduction;
   if (game.focusBonus) mult *= 1 + game.focusBonus; // 2x2: o time bateu no mesmo alvo
   if (game.event?.dmg) mult *= 1 + game.event.dmg;
   if (game.overtime) mult *= 1 + game.overtime;
@@ -1464,6 +1473,8 @@ function damage(att, def, ability, { shielded = false, random = true } = {}) {
 
 /* Tira vida respeitando o Gato de Sete Vidas. Devolve o dano real. */
 function hurtUnit(side, unit, amount) {
+  if (unit === game.boss && game.celestial > 0) { arena.popText(side, 'Invulnerável ✨', 'info'); return 0; }
+  if (unit === game.boss && unit.char.flee && amount >= unit.hp) { amount = Math.max(0, unit.hp - 1); game.fled = true; }
   if (unit.barrier > 0) { // a blindagem some antes da vida
     const soaked = Math.min(unit.barrier, amount);
     unit.barrier -= soaked;
@@ -1546,9 +1557,9 @@ function beginBattle(mode, { seed = null, ...extra } = {}) {
    { name, team, loadout, outfit, cards, deal, energy, tune, hpPct, title,
      isMe, isCPU, isRemote, live, seat, as }.
    live: as jogadas deste lado são enviadas pela rede (as: em nome de quem). */
-async function fight(run, { theme: themeId, sides, mod = null, intro, timed = false, post = true }) {
+async function fight(run, { theme: themeId, sides, mod = null, intro, timed = false, post = true, events = null }) {
   const theme = game.theme = arena.setTheme(themeId);
-  Object.assign(game, { turn: null, turnCount: 0, over: false, mod, timed, box: false, met: new Set(), finalBlow: null });
+  Object.assign(game, { turn: null, turnCount: 0, over: false, mod, timed, box: false, met: new Set(), finalBlow: null, events: events?.map(e => ({ ...e })) || null });
   game.players = sides.map(x => ({
     name: x.name, title: x.title ?? null, isMe: !!x.isMe, isCPU: !!x.isCPU || (AUTO && !x.isRemote), isRemote: !!x.isRemote, live: !!x.live, seat: x.seat ?? null, as: x.as ?? null,
     team: [...x.team], hand: [...x.team], size: x.team.length, loadout: x.loadout, outfit: x.outfit || {}, tune: x.tune || null,
@@ -1724,12 +1735,67 @@ const BOX_EVERY = 4; // rodadas
 async function battleLoop(run) {
   let side = 0;
   for (;;) {
+    if (game.events) {
+      await storyEvents(run, side);
+      const early = await resolveDeaths(run);
+      if (early != null) return early;
+    }
     if (side === 0 && game.turnCount && game.turnCount % (BOX_EVERY * 2) === 0) await dropBox(run);
     await takeTurn(side, run); check(run);
     const winner = await resolveDeaths(run);
     if (winner != null) return winner;
     side = 1 - side;
   }
+}
+
+/* ---- eventos com roteiro (Modo História)
+   { round: N } dispara no começo da rodada N; { below: .3, watch: 1 } quando a vida
+   de quem está em campo do lado `watch` passa de 30%; { start: true } logo no começo.
+   kind: zap (raio em quem está em campo), hit (explosão), burn, heal, drain (zera a
+   energia), shield. side: 0, 1 ou 'both'. */
+async function storyEvents(run, side) {
+  for (const ev of game.events) {
+    if (ev.done) continue;
+    const round = Math.floor(game.turnCount / 2) + 1;
+    let ok = !!ev.start;
+    if (ev.round) ok = side === 0 && round >= ev.round;
+    if (ev.below != null) { const u = game.players[ev.watch ?? 1].unit; ok = !!u && u.hp > 0 && u.hp / u.maxHp < ev.below; }
+    if (!ok) continue;
+    ev.done = true;
+    await storyEvent(ev, run);
+  }
+}
+
+async function storyEvent(ev, run) {
+  banner(ev.text, ev.sub || '');
+  log(`📖 <b>${ev.text}</b>${ev.sub ? ` ${ev.sub}` : ''}`);
+  speak(ev.text);
+  await wait(800); check(run);
+  for (const s of ev.side === 'both' ? [0, 1] : [ev.side ?? 0]) {
+    const u = game.players[s].unit, f = arena.fighters[s];
+    if (!u || u.hp <= 0 || !f) continue;
+    if (ev.kind === 'zap' || ev.kind === 'hit') {
+      if (ev.kind === 'zap') { sfx('thunder'); await arena.strike(f, ev.color || '#ffd84a'); }
+      else { sfx('explosion'); arena.explode(f.chest(), { scale: .9 }); }
+      const dealt = hurtUnit(s, u, ev.amount);
+      arena.popText(s, `-${dealt}`, 'crit');
+      arena.hurt(s, 1.2);
+    } else if (ev.kind === 'burn' && !u.mods.burnImmune) {
+      u.burn = ev.turns || 2; u.burnDmg = ev.amount; f.burning = true;
+      arena.popText(s, 'Queimando! 🔥', 'warn');
+    } else if (ev.kind === 'heal') {
+      await arena.playHeal(f, ev.glyphs || ['✨']); check(run);
+      if (ev.cleanse) cleanse(s, u);
+      healUnit(s, u, ev.amount);
+    } else if (ev.kind === 'drain') {
+      game.players[s].energy = 0;
+      arena.popText(s, 'Energia zerada', 'warn');
+    } else if (ev.kind === 'shield') {
+      u.shield = 2; f.setShield(true); sfx('shield');
+    }
+    renderHUD();
+  }
+  await wait(700); check(run);
 }
 
 /* ---- caixa misteriosa */
@@ -2113,6 +2179,9 @@ async function act(side, a, run, { ally = null, free = false } = {}) {
       focusOn(side, ally);
       arena.popText(side, 'Escudo!', 'info');
       focusOn(side, self);
+    } else if (a.kind === 'shield' && a.team && u.squad) {
+      for (const e of u.squad) if (!e.dead && e.unit.hp > 0) { e.unit.shield = 2; e.fighter?.setShield(true); }
+      arena.popText(side, 'Cobertura!', 'info');
     } else if (a.kind === 'shield' && a.evade) {
       u.evade = 2;
       arena.popText(side, 'Gancho pronto! 🪝', 'info');
@@ -2503,7 +2572,7 @@ function pickBoss() {
     $('#screen-boss').hidden = false;
     const grid = $('#boss-grid');
     grid.innerHTML = '';
-    for (const b of BOSSES) {
+    for (const b of BOSSES.filter(x => !x.story && (!x.locked || story.unlocked(x.id)))) {
       const tile = document.createElement('button');
       tile.type = 'button';
       tile.className = 'arena-tile boss-tile';
@@ -2535,69 +2604,174 @@ async function startBoss(bossId) {
     check(run);
     const loadout = await equipTeam(team, 'Seu esquadrão', 'duelo-itens-p1');
     check(run);
-    const sleeve = takeSleeve(), outfit = outfits(team);
-    track.begin();
-
-    const boss = makeUnit(bossChar);
-    Object.assign(game, {
-      turn: null, turnCount: 0, over: false, boss, bossCharge: 0, bossSpecials: 0, banners: 0, active: null,
-      squad: team.map(id => {
-        const unit = makeUnit(skinned(byId(id), outfit[id]), loadout[id]);
-        unit.energy = Math.min(RULES.maxEnergy, RULES.startEnergy + (unit.mods.energyOnSummon || 0));
-        return { unit, fighter: null, dead: false };
-      }),
-      players: [
-        { name: 'Você', isMe: true, outfit, hand: [], loadout, unit: null, benched: {}, energy: 0, defeated: 0, deck: newDeck() },
-        { name: bossChar.name, isCPU: true, hand: [], loadout: {}, unit: boss, benched: {}, energy: 0, defeated: 0 },
-      ],
-    });
-    for (const e of game.squad) e.unit.squad = game.squad;
-    game.players[0].deck.cards.push(...sleeve);
-    deal(game.players[0].deck, CARD_RULES.start);
+    const sleeve = takeSleeve();
     spendSleeve();
-    $('#hud').hidden = false;
-    $('#log').innerHTML = '';
-    clearBottom();
-    buildBossPanels();
-    renderHUD();
-
-    banner('Batalha de Boss!', `${bossChar.name} · ${theme.name}`);
-    await wait(1100); check(run);
-    for (const [i, e] of game.squad.entries()) {
-      e.fighter = await arena.summon(0, e.unit.char, { home: squadHome(i), squad: true });
-      check(run);
-      if (e.unit.mods.startShield) { e.unit.shield = 2; e.fighter.setShield(true); }
-      log(`<b>${e.unit.char.name}</b> entrou como ${i === 0 ? 'tanque' : 'suporte'}.`);
-      renderHUD();
-    }
-    await arena.summon(1, bossChar); check(run);
-    sfx('rumble');
-    arena.shake(.8);
-    banner(bossChar.name, bossChar.title);
-    log(`<b>${bossChar.name}</b> desafia o seu time!`);
-    renderHUD();
-    await wait(1300); check(run);
-
-    while (!game.over) {
-      if (game.turnCount && game.turnCount % BOX_EVERY === 0) await dropBox(run);
-      await squadTurn(run); check(run);
-      if (game.over) break;
-      if (bossChar.hacks) { await bugPopups(run); check(run); }
-      await bossTurn(run); check(run);
-      await bossDeaths(run); check(run);
-      if (bossChar.hacks && !game.over) bugHack();
-    }
+    await bossBattle(run, { bossId, theme: arenaId, team, loadout, outfit: outfits(team), cards: sleeve });
   } catch (err) {
     if (err === ABORT || run !== game.run) return;
     console.error(err);
   }
 }
 
+/* Uma batalha de boss inteira (time de até 3 contra o chefe). Devolve true se o
+   time venceu. Com `story`, não abre a tela final: quem chamou decide o que vem
+   depois. tune: ajuste do chefe ({ hp }); mod: regras (energia do Modo História);
+   roundLimit: o chefe se rende depois de N turnos (duelo de honra). */
+async function bossBattle(run, { bossId, theme: themeId, team, loadout, outfit = {}, cards = [], mod = null, tune = null, squadTune = null, story = false, roundLimit = 0, intro = null }) {
+  const bossChar = typeof bossId === 'object' ? bossId : bossById(bossId);
+  const theme = arena.setTheme(themeId);
+  game.mod = mod;
+  track.begin();
+  const boss = makeUnit(bossChar, [], tune);
+  Object.assign(game, {
+    turn: null, turnCount: 0, over: false, boss, bossCharge: 0, bossSpecials: 0, banners: 0, active: null,
+    storyBoss: story, roundLimit, result: null, celestial: 0, staggered: 0, guardHits: 0,
+    squad: team.map(id => {
+      const unit = makeUnit(skinned(byId(id), outfit[id]), loadout[id] || [], squadTune);
+      unit.energy = Math.min(RULES.maxEnergy, (mod?.start ?? RULES.startEnergy) + (unit.mods.energyOnSummon || 0));
+      return { unit, fighter: null, dead: false };
+    }),
+    players: [
+      { name: 'Você', isMe: true, outfit, hand: [], loadout, unit: null, benched: {}, energy: 0, defeated: 0, deck: newDeck() },
+      { name: bossChar.name, isCPU: true, hand: [], loadout: {}, unit: boss, benched: {}, energy: 0, defeated: 0 },
+    ],
+  });
+  for (const e of game.squad) e.unit.squad = game.squad;
+  game.players[0].deck.cards.push(...cards);
+  deal(game.players[0].deck, CARD_RULES.start);
+  document.querySelectorAll('.screen').forEach(x => { x.hidden = true; });
+  $('#hud').hidden = false;
+  $('#log').innerHTML = '';
+  clearBottom();
+  buildBossPanels();
+  $('#mods').innerHTML = (mod?.rules || []).map(x => `<span title="${x.desc}">${x.icon} ${x.name}</span>`).join('');
+  renderHUD();
+
+  banner(intro?.[0] || 'Batalha de Boss!', intro?.[1] || `${bossChar.name} · ${theme.name}`);
+  await wait(1100); check(run);
+  for (const [i, e] of game.squad.entries()) {
+    e.fighter = await arena.summon(0, e.unit.char, { home: squadHome(i), squad: true });
+    check(run);
+    if (e.unit.mods.startShield) { e.unit.shield = 2; e.fighter.setShield(true); }
+    log(`<b>${e.unit.char.name}</b> entrou como ${i === 0 ? 'tanque' : 'suporte'}.`);
+    renderHUD();
+  }
+  await arena.summon(1, bossChar); check(run);
+  sfx('rumble');
+  arena.shake(.8);
+  banner(bossChar.name, bossChar.title);
+  log(`<b>${bossChar.name}</b> desafia o seu time!`);
+  renderHUD();
+  await wait(1300); check(run);
+
+  while (!game.over) {
+    if (game.turnCount && game.turnCount % BOX_EVERY === 0) await dropBox(run);
+    await squadTurn(run); check(run);
+    if (game.over) break;
+    if (bossChar.hacks) { await bugPopups(run); check(run); }
+    await bossTurn(run); check(run);
+    await bossDeaths(run); check(run);
+    if (bossChar.hacks && !game.over) bugHack();
+    if (game.celestial > 0 && !game.over && --game.celestial === 0) { await endCelestial(run); check(run); }
+    if (game.roundLimit && !game.over && game.turnCount >= game.roundLimit) { game.yielded = true; await bossOver(true, run); }
+  }
+  return game.result;
+}
+
+/* Fase Celestial (Onyx Exaltado): o time só tem golpes de defesa. */
+const CELESTIAL_MOVES = [
+  { id: 'cel-esquiva', name: 'Esquiva', kind: 'shield', evade: true, cost: 0, vfx: 'shield', desc: 'Sai do caminho da próxima rajada inteira.' },
+  { id: 'cel-escudo', name: 'Escudo', kind: 'shield', cost: 0, vfx: 'shield', desc: 'Ergue um escudo que segura boa parte do dano.' },
+  { id: 'cel-cobertura', name: 'Cobertura', kind: 'shield', team: true, cost: 2, vfx: 'shield', desc: 'Escudo no time inteiro.' },
+  { id: 'cel-rebobinar', name: 'Rebobinar', kind: 'heal', rewind: true, power: 12, cost: 0, vfx: 'heal', glyphs: ['⏪', '✨'], desc: 'A vida volta ao ponto mais alto dos últimos turnos.' },
+];
+
+/* O que o time pode fazer além dos poderes: quebrar estandarte, ou só defender no Celestial. */
+function squadOptions() {
+  const boss = game.boss;
+  const flag = boss.char.abilities.find(a => a.breakable);
+  const extras = flag && game.banners > 0 ? [{
+    tag: 'Estandarte', name: '🚩 Quebrar o estandarte', cost: 'ação', cls: 'is-box', color: '#ff2a4a',
+    desc: `Derruba um ${flag.name}: ${boss.char.name} perde ${flag.atk} de ATK.`, value: { breakBanner: true },
+  }] : null;
+  return { extras, only: game.celestial > 0 ? CELESTIAL_MOVES : null, canHeal: game.celestial > 0 };
+}
+
+async function smashBanner(run) {
+  const boss = game.boss, flag = boss.char.abilities.find(a => a.breakable), u = game.players[0].unit;
+  log(`<b>${u.char.name}</b> quebrou um <b>${flag.name}</b>!`);
+  arena.popText(0, 'Quebrou!', 'super');
+  await breakBanner(arena); check(run);
+  game.banners = Math.max(0, game.banners - 1);
+  boss.atk -= flag.atk;
+  arena.popText(1, `−${flag.atk} ATK`, 'warn');
+  renderHUD();
+  await wait(450); check(run);
+}
+
+/* Guarda do Onyx Exaltado: 3 golpes (ou um supremo) na mesma rodada quebram a postura. */
+function guardCheck(a, before) {
+  const boss = game.boss, st = boss.char.stagger;
+  if (!st || game.staggered || boss.hp >= before || a.kind !== 'attack' || game.celestial > 0) return;
+  game.guardHits++;
+  if (a.ult || game.guardHits >= st.hits) {
+    game.staggered = 2;
+    banner('GUARDA QUEBRADA!', `${boss.char.name} está vulnerável até o fim da próxima rodada`);
+    bossVoiceSoon('COMO... OUSAM?!', 1200);
+    arena.popText(1, 'Vulnerável!', 'crit');
+    arena.shake(.8);
+    sfx('shatter');
+    log(`A guarda de <b>${boss.char.name}</b> quebrou: sem redução de dano e +${Math.round(st.bonus * 100)}% de dano recebido.`);
+  } else arena.popText(1, `Guarda ${game.guardHits}/${st.hits}`, 'info');
+}
+
+async function endCelestial(run) {
+  celestialRing(arena, false);
+  const boss = game.boss;
+  const lost = game.squad.filter(e => e.dead).length > game.celestialFallen;
+  if (!lost && aliveSquad().length) {
+    banner('CONTRA-ATAQUE FINAL!', 'O Celestial falhou: a guarda dele caiu');
+    game.staggered = 2;
+    boss.stun = 1;
+    arena.fighters[1]?.setStunned(true);
+    for (const e of aliveSquad()) e.unit.energy = Math.min(RULES.maxEnergy, e.unit.energy + 4);
+    log(`Ninguém caiu no Celestial: <b>${boss.char.name}</b> perde a próxima vez, fica vulnerável e o time ganha +4✦.`);
+    sfx('crit');
+  } else {
+    banner('O Celestial acabou', 'Alguém caiu no caminho: sem contra-ataque');
+    log('O Celestial acabou, mas o time perdeu alguém.');
+  }
+  renderHUD();
+  await wait(900); check(run);
+}
+
+/* A fala espera o letreiro (banner) sair da frente. */
+function bossVoiceSoon(text, ms = 1500) {
+  const r = game.run;
+  setTimeout(() => { if (game.run === r && !game.over) bossVoice(text); }, ms);
+}
+
+/* Fala de chefe em letras vermelhas no meio da tela. */
+function bossVoice(text, who = game.boss?.char.name || 'Onyx') {
+  document.querySelector('.boss-voice')?.remove();
+  const el = document.createElement('div');
+  el.className = 'boss-voice';
+  el.setAttribute('role', 'status');
+  el.innerHTML = `<small>${who}</small><b>${text}</b>`;
+  document.body.append(el);
+  sfx('roar');
+  speak(text.toLowerCase(), { rate: .95, pitch: .3 });
+  log(`<b>${who}:</b> “${text}”`);
+  setTimeout(() => el.classList.add('is-out'), 2700);
+  setTimeout(() => el.remove(), 3100);
+}
+
 async function squadTurn(run) {
   const p = game.players[0];
   game.turn = 0;
   game.turnCount++;
-  for (const e of aliveSquad()) e.unit.energy = Math.min(RULES.maxEnergy, e.unit.energy + RULES.energyPerTurn + (e.unit.mods.energyPerTurn || 0));
+  for (const e of aliveSquad()) e.unit.energy = Math.min(RULES.maxEnergy, e.unit.energy + RULES.energyPerTurn + (e.unit.mods.energyPerTurn || 0) + (game.mod?.perTurn || 0));
+  if (!game.staggered) game.guardHits = 0;
   p.deck.played = 0;
   deal(p.deck, 2);
   renderHUD();
@@ -2613,15 +2787,19 @@ async function squadTurn(run) {
     if (await upkeep(0, e.unit, e.fighter, run) === 'ok') {
       for (let n = 0; ; n++) {
         p.hand = aliveSquad().filter(o => o !== e).map(o => o.unit.char.id); // combos com quem está em campo
-        let ability = await pickAbility(0);
+        let ability = await pickAbility(0, squadOptions());
         check(run);
         while (ability.card != null) {
           await playPowerCard(0, p.deck, ability.card, run);
-          ability = await pickAbility(0);
+          ability = await pickAbility(0, squadOptions());
           check(run);
         }
-        if (ability.box) await openBox(0, run); else await act(0, ability, run);
+        const before = game.boss.hp;
+        if (ability.box) await openBox(0, run);
+        else if (ability.breakBanner) await smashBanner(run);
+        else await act(0, ability, run);
         check(run);
+        guardCheck(ability, before);
         if (!extraAction(0, n)) break;
         await wait(650); check(run);
       }
@@ -2631,6 +2809,7 @@ async function squadTurn(run) {
     await bossDeaths(run); check(run);
     if (game.over) return;
   }
+  if (game.staggered) game.staggered--;
 }
 
 /* ---- O Bug do Sistema mexe na tela */
@@ -2689,6 +2868,7 @@ function bossChoose() {
 /* Alvo de um golpe único: o tanque na maioria das vezes, mas não sempre. */
 function bossTarget(a) {
   const alive = aliveSquad();
+  if (a.target === 'richest') return [...alive].sort((x, y) => y.unit.energy - x.unit.energy)[0];
   if (a.target === 'weakest') return [...alive].sort((x, y) => x.unit.hp / x.unit.maxHp - y.unit.hp / y.unit.maxHp)[0];
   if (a.target === 'support' && alive.length > 1) return alive.slice(1).sort((x, y) => x.unit.hp / x.unit.maxHp - y.unit.hp / y.unit.maxHp)[0];
   if (alive.length === 1 || rng() < TANK_CHANCE) return alive[0];
@@ -2707,7 +2887,7 @@ async function bossTurn(run) {
   await wait(450); check(run);
   if (await upkeep(1, boss, bf, run) !== 'ok') return;
   game.bossCharge++;
-  const actions = boss.char.actions || 1;
+  const actions = game.bossActions ?? boss.char.actions ?? 1;
   for (let n = 0; n < actions; n++) {
     if (n > 0) {
       // o Vazio sempre ataca de novo (se ainda tiver alguém de pé)
@@ -2720,7 +2900,8 @@ async function bossTurn(run) {
     setPrompt('');
     // golpe especial a cada `specialEvery` turnos, revezando entre eles
     let a;
-    if (n === 0 && game.bossCharge >= bossEvery()) {
+    if (game.celestial > 0) a = boss.char.celestial.move;
+    else if (n === 0 && game.bossCharge >= bossEvery()) {
       game.bossCharge = 0;
       a = boss.char.specials[game.bossSpecials++ % boss.char.specials.length];
     } else a = bossChoose();
@@ -2803,6 +2984,9 @@ async function bossAoE(a, run) {
       log(`<b>${u.char.name}</b> ficou atordoado!`);
     } else if (fx.type === 'burn' && !u.mods.burnImmune) {
       u.burn = fx.turns; u.burnDmg = fx.dmg; e.fighter.burning = true;
+    } else if (fx.type === 'weaken') {
+      u.weakened = fx.amount;
+      arena.popText(0, 'Enfraquecido', 'warn');
     } else if (fx.type === 'drainAll' && u.energy > 0) {
       const taken = Math.min(u.energy, fx.amount);
       u.energy -= taken;
@@ -2870,13 +3054,31 @@ async function bossDeaths(run) {
     game.enraged = true;
     boss.atk += rage.atk;
     game.bossEvery = rage.specialEvery;
+    if (rage.actions) game.bossActions = rage.actions;
     banner(rage.title, `${boss.char.name} ${rage.desc}`);
+    if (rage.voice) bossVoiceSoon(rage.voice);
     arena.fighters[1]?.bugAngry();
+    arena.fighters[1]?.onyxAngry();
     log(`<b>${boss.char.name}</b> despertou: +${rage.atk} de ATK e especiais a cada ${rage.specialEvery} turnos.`);
     await arena.playAwaken(arena.fighters[1]); check(run);
     renderHUD();
   }
-  if (boss.hp <= 0) await bossOver(true, run);
+  const said = (boss.char.taunts || []).filter(t => !game.taunted?.has(t) && boss.hp > 0 && boss.hp < boss.maxHp * t.below);
+  if (said.length && alive.length) { (game.taunted ??= new Set()); said.forEach(t => game.taunted.add(t)); bossVoice(said.at(-1).text); }
+  const cel = boss.char.celestial;
+  if (cel && !game.celestialDone && boss.hp > 0 && boss.hp < boss.maxHp * cel.below && alive.length) {
+    game.celestialDone = true;
+    game.celestial = cel.turns;
+    game.celestialFallen = game.squad.filter(e => e.dead).length;
+    bossVoiceSoon('NÃO HÁ ESCAPATÓRIA! CONTEMPLEM O CELESTIAL!');
+    banner('FASE CELESTIAL', `${boss.char.name} está invulnerável: sobreviva ${cel.turns} rodadas só se defendendo`);
+    log(`<b>${boss.char.name}</b> entrou na fase Celestial: invulnerável por ${cel.turns} rodadas. Se ninguém cair, vem o contra-ataque.`);
+    celestialRing(arena, true);
+    sfx('siren');
+    await arena.playAwaken(arena.fighters[1]); check(run);
+    renderHUD();
+  }
+  if (boss.hp <= 0 || game.fled) await bossOver(true, run);
   else if (!alive.length) await bossOver(false, run);
 }
 
@@ -2894,7 +3096,22 @@ async function bossOver(won, run) {
   if (won) { track.mine(`boss-${boss.char.id}`); if (!game.squad.some(e => e.dead)) { track.mine('sweep'); narrate('varreu'); } }
   if (won && game.squad.some(e => e.unit.char.custom)) track.mine('custom');
   celebrateTitles(track.finish({ me: { name: savedName() || 'Jogador', won } }));
-  if (won) {
+  celestialRing(arena, false);
+  if (won && game.fled) {
+    bossVoice('TOLOS! ACHAM QUE ISSO ACABOU?! SIGAM-ME ATÉ MINHA ADEGA... SE TIVEREM CORAGEM!');
+    await wait(2800); check(run);
+    banner(`${boss.char.name} fugiu!`, 'Com 1 de vida, por uma fenda no chão');
+    log(`<b>${boss.char.name}</b> fugiu com 1 de vida.`);
+    await wait(600); check(run);
+    await arena.recall(1); check(run);
+    sfx('win');
+    await Promise.all(aliveSquad().map(e => e.fighter.celebrate())); check(run);
+  } else if (won && game.yielded) {
+    banner(`${boss.char.name} baixou a espada`, 'O duelo de honra terminou');
+    log(`<b>${boss.char.name}</b> se rendeu.`);
+    await arena.recall(1); check(run);
+    sfx('win');
+  } else if (won) {
     log(`<b>${boss.char.name}</b> foi derrotado!`);
     banner(`${boss.char.name} caiu!`, 'Vitória do time');
     await arena.kill(1); check(run);
@@ -2905,6 +3122,7 @@ async function bossOver(won, run) {
     await arena.celebrate(1); check(run);
   }
   await wait(400); check(run);
+  if (game.storyBoss) { game.result = won; return; }
   const standing = aliveSquad().map(e => e.unit.char.name);
   await endScreen({
     won,
@@ -3142,6 +3360,7 @@ $('#equip-back').addEventListener('click', () => { sfx('click'); showMenu(); });
 $('#open-hall').addEventListener('click', () => { unlockAudio(); sfx('click'); $('#screen-title').hidden = true; $('#screen-hall').hidden = false; showHall(() => sfx('click')); });
 $('#open-creator').addEventListener('click', () => { unlockAudio(); sfx('click'); clearTimeout(demoTimer); game.run++; creator.open(); });
 $('[data-tower]').addEventListener('click', () => { unlockAudio(); modes.startTower(); });
+$('[data-story]').addEventListener('click', () => { unlockAudio(); sfx('click'); clearTimeout(demoTimer); story.open(); });
 $('[data-draft]').addEventListener('click', () => { unlockAudio(); sfx('click'); modes.startDraft(); });
 $('[data-cup]').addEventListener('click', () => { unlockAudio(); sfx('click'); $('#screen-title').hidden = true; $('#screen-cup-mode').hidden = false; });
 $('#cup-online').addEventListener('click', () => { sfx('click'); $('#screen-cup-mode').hidden = true; showOnline('', 'cup'); });
@@ -3320,6 +3539,12 @@ const modes = createModes({
   roomArena: () => online.arena,
   pickTeam, equipTeam, sleeve: takeSleeve, spendSleeve, validSleeve, makeCard,
 });
+const story = createStory({
+  get game() { return game; },
+  $, arena, check, ABORT, PLAYABLE, toast,
+  auto: () => AUTO,
+  beginBattle, fight, bossBattle, endScreen, celebrateTitles, leaveBattle, showMenu, pickTeam, equipTeam, outfits, makeCard, bossVoice, banner,
+});
 const creator = createCreator({ arena, toast, onClose: showMenu, makeCard });
 const photo = createPhoto(arena, toast);
 
@@ -3380,7 +3605,7 @@ mute.addEventListener('click', () => { unlockAudio(); setMuted(!isMuted()); sync
 syncMute();
 
 // ?debug expõe a arena no console para testar poderes isolados
-if (new URLSearchParams(location.search).has('debug')) window.duelo = { arena, CHARACTERS, autoplay: AUTO, modes, duo, creator, photo, narrate, get game() { return game; } };
+if (new URLSearchParams(location.search).has('debug')) window.duelo = { arena, CHARACTERS, autoplay: AUTO, modes, duo, creator, photo, narrate, story, bossVoice, get game() { return game; } };
 
 /* ---------------------------------------------------------------- qualidade gráfica */
 

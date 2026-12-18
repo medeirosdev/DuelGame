@@ -30,6 +30,8 @@ export const ODDS = {
   vitoria: [46, 28, 15, 8, 3],
   especial: [30, 32, 21, 12, 5], // vencer o chefe ou o 2x2
   topo: [0, 0, 55, 35, 10], // topo da Torre: épico para cima, garantido
+  lendario: [0, 0, 0, 100, 0], // Modo História: derrotar o Onyx
+  celestial: [0, 0, 0, 45, 55], // Modo História: Final Verdadeiro
 };
 const LEVEL = { comum: 0, rara: 1, epica: 2, lendaria: 3, mitica: 4 };
 const weighted = (list, weight) => {

@@ -16,6 +16,7 @@ import { sfx } from './sfx.js';
 import { HeroParts } from './heroes3d.js';
 import { EmoteParts } from './emotes.js';
 import { BugParts } from './stage.js';
+import { OnyxParts } from './onyx.js';
 import { SkinParts } from './skinparts.js';
 
 const R = .52; // raio da cabeça
@@ -140,6 +141,7 @@ export class Fighter {
     else if (look.robot) this.buildRobot();
     else if (look.worm) this.buildWorm();
     else if (look.bug) this.buildBug();
+    else if (look.onyx) this.buildOnyx(look);
     else this.buildHuman(look, B, face);
 
     for (const extra of look.extras || []) this[`extra_${extra}`]?.(look, B);
@@ -168,6 +170,7 @@ export class Fighter {
     this.light.color.set(secondary);
     this.light.intensity = 1.3;
 
+    if (look.shade) this.shadeObsidian();
     this.mergeParts();
 
     // luz de contorno na cor do lado do jogador + dissolve
@@ -1279,6 +1282,7 @@ export class Fighter {
     }
     this.updateHero(t, p, dt);
     this.updateBug(t, dt);
+    this.updateOnyx(t, dt);
     this.updateFury(t, dt);
     if (this.glitchy && !this.posing) {
       // falhas de imagem rápidas, de vez em quando
@@ -1689,4 +1693,4 @@ export class Fighter {
   }
 }
 
-Object.assign(Fighter.prototype, HeroParts, BugParts, SkinParts, EmoteParts);
+Object.assign(Fighter.prototype, HeroParts, BugParts, OnyxParts, SkinParts, EmoteParts);
