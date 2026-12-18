@@ -566,6 +566,37 @@ CHARACTERS.push({
   ],
 });
 
+CHARACTERS.push({
+  id: 'medeiros-ult',
+  name: 'Ultimate Medeiros',
+  title: 'Senhor da Gravidade',
+  mythic: true,
+  photo: 'ultimatemedeiros.png',
+  face: { cx: .53, cy: .315, size: .3 },
+  cardPos: '50% 28%',
+  element: 'mitico',
+  colors: { primary: '#0f1830', secondary: '#7fdcff', accent: '#ffd36a' },
+  look: {
+    build: 1, skin: '#e8b89c', hair: '#1e1512', hairStyle: 'short', beard: null,
+    top: { type: 'hoodie', color: '#1a1a1f' }, pants: '#16161b', shoes: '#1f1f24',
+    extras: ['upHood', 'slingBag', 'gravityRing', 'iceShards'],
+  },
+  hp: 165, atk: 22, def: 11,
+  passive: { name: 'Campo Gravitacional', desc: 'Passiva: recebe 12% menos dano, ignora 25% da DEF e cada golpe tem 20% de chance de congelar.', mods: { reduction: .12, pierce: .25, chill: .2 } },
+  abilities: [
+    { id: 'pulso', name: 'Pulso Gravitacional', cost: 0, kind: 'attack', power: 13, vfx: 'gravPulse',
+      desc: 'Fecha a mão e a gravidade em cima do adversário fica dez vezes maior por um segundo. Recupera +1 de energia.' },
+    { id: 'gelo-eterno', name: 'Prisão de Gelo Eterno', cost: 3, kind: 'attack', power: 20, vfx: 'iceTomb',
+      effect: { type: 'freeze', chance: .6 },
+      desc: 'Lanças de gelo brotam do chão e fecham o adversário num cristal. 60% de chance de congelar (perde a vez).' },
+    { id: 'absorver', name: 'Absorção de Escudo', cost: 4, kind: 'attack', power: 18, vfx: 'shieldAbsorb', absorbShield: true,
+      desc: 'Atravessa qualquer escudo e puxa ele pra si. Sempre ganha um escudo; se o adversário tinha um, ainda recupera 18 de vida e +2✦.' },
+    { id: 'supernova-insana', name: 'Supernova Insana', cost: 8, kind: 'attack', power: 74, vfx: 'onyxNova', ult: true,
+      effect: { type: 'stun', chance: .35 },
+      desc: 'O poder mais forte do Onyx: três estrelas nascem no céu, se fundem numa só e caem em cima do adversário. 35% de chance de atordoar.' },
+  ],
+});
+
 /* Os Inéditos (personagens originais, sem foto) ficam em heroes.js. */
 CHARACTERS.push(...HEROES);
 

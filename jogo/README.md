@@ -64,7 +64,7 @@ O Onyx e o ParçaOS são criações deste jogo: o modelo 3D, os golpes e as fala
 
 ## Posturas
 
-Cada carta em campo tem uma postura, escolhida no painel **Postura** do canto esquerdo, ao lado dos emotes. A primeira troca do turno é grátis, a segunda custa 1✦, e trocar não gasta a sua ação. Toda carta começa em ⚖️ Equilibrado.
+Cada carta em campo tem uma postura, escolhida na **roda de posturas** do canto esquerdo, ao lado dos emotes: um círculo com uma fatia para cada postura. A primeira troca do turno é grátis, a segunda custa 1✦, e trocar não gasta a sua ação. Toda carta começa em ⚖️ Equilibrado.
 
 | Postura | Efeito |
 |---|---|
@@ -73,9 +73,9 @@ Cada carta em campo tem uma postura, escolhida no painel **Postura** do canto es
 | 🪞 Reflexão | Devolve 25% do dano recebido, +1✦ por turno e por golpe sofrido (até 2) |
 | ⚖️ Equilibrado | +8% de dano, −8% recebido, +5% de crítico e de esquiva, +1✦ a cada 2 turnos |
 
-**A roda:** Ataque quebra Defesa (+25% e ignora a DEF), Defesa anula Reflexão, Reflexão pune Ataque (reflexo dobrado e rouba energia) e Equilibrado leva vantagem leve sobre Ataque e Reflexão. Passe o mouse num botão para ver se ele ganha ou perde do rival: o ponto fica verde, vermelho ou cinza.
+**A roda:** Ataque quebra Defesa (+25% e ignora a DEF), Defesa anula Reflexão, Reflexão pune Ataque (reflexo dobrado e rouba energia) e Equilibrado leva vantagem leve sobre Ataque e Reflexão. A borda de cada fatia mostra se ela ganha (verde), perde (vermelho) ou empata (cinza) com a postura do rival, e passar o mouse mostra o efeito no centro da roda e numa dica logo acima.
 
-**Posturas especiais:** Leo-San, Astra, João, Tique, Floquinho, Tuba, John Doe, John Doe Corrompido e a Entidade ATM têm posturas próprias (borda dourada no painel). Depois de sair de uma, ela espera 2 turnos. Os chefões anunciam a postura num letreiro, a CPU e os bots também trocam, e no 2x2 cada carta tem a sua. O boneco 3D muda de pose e ganha um anel colorido no chão.
+**Posturas especiais:** Leo-San, Astra, João, Tique, Floquinho, Tuba, John Doe, John Doe Corrompido, a Entidade ATM, o Kaio Zênite e o Ultimate Medeiros têm posturas próprias (fatias com borda dourada na roda). Depois de sair de uma, ela espera 2 turnos. Os chefões anunciam a postura num letreiro, a CPU e os bots também trocam, e no 2x2 cada carta tem a sua. O boneco 3D muda de pose e ganha um anel colorido no chão.
 
 ## Áudio
 
@@ -166,9 +166,10 @@ Amigo na mesma rede Wi-Fi não precisa do link público: use o endereço "Na sua
 | Leo-San · Mestre da Garça 🐉 | Mítico (sem fraqueza) | Chute da Garça: sobe num pilar de pedra na pose da garça, uma garça de luz gigante surge atrás dele e os dois mergulham num chute que explode em penas. Também tem Tapão na Orelha (PÁÁÁ! e zumbido), Pisão no Pé (cai das nuvens no pé do inimigo) e Beliscão (três beliscões que deixam ardendo). É a carta mais forte do jogo |
 | EconoGui · Economista dos Tritons | Água | Onda Gigante dos Tritons (especial provisório). Também tem A Maré Vai Subir (tridente e onda; o próximo golpe do adversário causa 35% menos), A Vitória Depende (15% hit kill, 20% dano enorme, 10% cura, 5% se machuca, 50% fica pensando) e É Só Imprimir Mais Dinheiro (máquina que tira 10 de vida por turno durante 4 turnos, mas dá +2 de ATK ao adversário a cada turno) |
 | Alex Lei · Mecânico da Phoenix | Raio | PHOENIX MECHA: as peças voam e montam um robô gigante com asas de fogo, que dá um soco-foguete e dispara o canhão do peito. Também tem Enxame de Drones (três drones kamikaze), Robô de Combate (o robô da Phoenix, com tambor giratório e dentes de tubarão, arremessa o adversário) e Torreta de Mísseis (quatro mísseis teleguiados que deixam pegando fogo) |
+| Ultimate Medeiros · Senhor da Gravidade 🌀 | Mítico (sem fraqueza) | Supernova Insana: o poder mais forte do Onyx, três estrelas que se fundem e caem em cima do adversário. Também tem Pulso Gravitacional, Prisão de Gelo Eterno (lanças de gelo, 60% de chance de congelar) e Absorção de Escudo (atravessa o escudo e puxa ele para si: ganha escudo, vida e +2✦). Passiva: recebe 12% menos dano, ignora 25% da DEF e 20% de chance de congelar com qualquer golpe |
 | Anderson · Terror das Fontes | Raio | Bombada Atômica: fica bombado, levanta uma bomba atômica no braço e arremessa. Sobe um cogumelo e a radiação deixa 3 doses de veneno. Também tem Chicotada de Cabo, Cabo de Força (laça o inimigo, pluga numa fonte de computador e ela explode, 35% de chance de atordoar) e Nobreak Ligado (cura e limpa os efeitos ruins) |
 
-**Os Inéditos:** 11 personagens originais, sem foto. O retrato da carta é tirado do próprio boneco 3D.
+**Os Inéditos:** 16 personagens originais, sem foto. O retrato da carta é tirado do próprio boneco 3D.
 
 | Carta | Elemento | Golpe supremo e destaque |
 | --- | --- | --- |
@@ -182,6 +183,11 @@ Amigo na mesma rede Wi-Fi não precisa do link público: use o endereço "Na sua
 | Chef Malagueta · Terror do Paladar | Fogo | Vulcão Malagueta: chovem pimentas em chamas. Imune a fogo e incendeia com qualquer ataque |
 | Sucatron · Campeão do Ferro-Velho | Raio | Tempestade de Sucata: geladeira, pneu, bigorna e fogão. Ganha ATK até o fim da luta e explode ao cair |
 | Astra · Devoradora de Estrelas 🐉 | Mítico | Último Amanhecer: uma supernova. A mais forte dos Inéditos |
+| Kaio Zênite · O Mais Forte ♾️ | Mítico | Zênite Absoluto: o céu abre em anéis de luz, o tempo para e uma coluna de estrela cai no adversário. Também tem Toque do Zênite (teleporta para as costas), Dobra do Espaço e Distância Infinita (desvia do próximo ataque). Passiva: 22% de esquiva |
+| Lúcio Lanterna · Colecionador de Assombrações 🏮 | Sombra | Desfile das Mil Almas: um rio de almas e máscaras atravessa o adversário. Também tem Sopro da Lanterna, Matilha Espectral (cães fantasmas que envenenam) e Engolir a Assombração (cura e limpa) |
+| Sinuca Master · Rei da Caçapa 🎱 | Raio | Bola 8 na Caçapa: um triângulo de 15 bolas gigantes, a tacada que quebra e a bola 8 no final. Também tem Tacada Seca, Tabela Tripla e Passar Giz (+3 de ATK). Passiva: crítico frequente e mais forte |
+| Jhon Flamengo · Raça Rubro-Negra ⚽ | Fogo | Bicicleta da Final: refletores acesos e uma bicicleta com a bola pegando fogo. GOL. Também tem Chute de Bico, Sinalizadores da Torcida e Canto da Arquibancada. Passiva: quanto menos vida, mais dano |
+| Mr. Palmeiras · Lorde do Verdão 🎩 | Terra | Avalanche Alviverde: bandeiras tomam a arena e uma taça gigante desce em cima do adversário. Também tem Cartola Voadora, Gramado Sagrado e Taça na Estante (escudo). Passiva: menos dano recebido e regeneração |
 | Sargento Tussy · Minhoca de Guerra 🪱 | Terra | Super Raio Gravitacional Gigatensco do Caralho Absurdo: tira 4✦ e expulsa o adversário de campo. Soco de luva de boxe, míssel meio perdido e um gancho que desvia de qualquer ataque |
 
 **Combos em dupla** (🤝): cada personagem faz combo com pelo menos dois outros. Se o parceiro ainda estiver vivo no seu time (na mão), aparece um botão de combo junto com os poderes. Custa 7✦: o parceiro entra na arena, os dois atacam juntos e ele volta pro banco. O verso de cada carta mostra com quem ela combina, e a montagem do time avisa quais combos você formou.
@@ -211,7 +217,7 @@ Amigo na mesma rede Wi-Fi não precisa do link público: use o endereço "Na sua
 | Anderson + Thiago | Gambiarra Trifásica: a fonte explode e o Thiago puxa energia de quatro postes |
 | Anderson + Sargento Tussy | Guerra Nuclear de Quintal: o míssel marca o alvo e a bomba atômica termina o serviço |
 
-Os Inéditos têm combos entre si: Zica + Sucatron, Sucatron + Marreta, Marreta + Capivara, Capivara + Vovó, Vovó + Conde, Conde + Duda, Duda + Zica, Tique-Taque + Astra, Astra + Chef, Chef + Tique-Taque, Tussy + Alex Lei e Tussy + Capivara.
+Os Inéditos têm combos entre si: Zica + Sucatron, Sucatron + Marreta, Marreta + Capivara, Capivara + Vovó, Vovó + Conde, Conde + Duda, Duda + Zica, Tique-Taque + Astra, Astra + Chef, Chef + Tique-Taque, Tussy + Alex Lei, Tussy + Capivara, Kaio + Lúcio (Os Dois Mais Fortes), Jhon Flamengo + Mr. Palmeiras (Clássico de Domingo), Sinuca + Jhon e Sinuca + Mr. Palmeiras.
 
 **Mecânicas:**
 - 😡 **Fúria:** todo lutador enche a barrinha embaixo da vida ao levar dano. Cheia, o próximo ataque é crítico garantido e 25% mais forte. Vale para todos, menos os chefes.
@@ -278,7 +284,8 @@ Os itens ficam em `js/items.js`. Para criar um novo, copie uma entrada e combine
 ## Estrutura
 
 - `js/data.js`: cartas, elementos, poderes e regras.
-- `js/heroes.js`: os 11 Inéditos e os combos deles. `js/heroes3d.js`: os modelos. `js/powers.js`: os golpes.
+- `js/heroes.js`: os 16 Inéditos e os combos deles. `js/heroes3d.js`: os modelos. `js/powers.js`: os golpes.
+- `js/newparts.js` e `js/newpowers.js`: modelos e golpes da leva nova (Kaio, Lúcio, Sinuca, Jhon, Mr. Palmeiras e Ultimate Medeiros).
 - `js/items.js`: os 46 itens e como os efeitos se somam.
 - `js/fighter.js`: o boneco 3D (corpo chibi, rosto da foto, cabelo, roupas, acessórios, animações).
 - `js/arena.js`: câmera, partículas e todos os poderes.

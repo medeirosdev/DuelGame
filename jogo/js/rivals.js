@@ -21,6 +21,11 @@ const RIVALS = [
   ['econogui', 'lordv', [['lordv', 'Mortal, curve-se ao Rei das Sombras.'], ['econogui', 'Sombra paga IPTU?']]],
   ['anderson', 'daniel', [['anderson', 'Essa fonte de 500 W não aguenta teu código.'], ['daniel', 'Nem você aguenta minha code review.']]],
   ['altieres', 'alexlei', [['alexlei', 'Meu drone filma tudo. Sorria.'], ['altieres', 'Filma em 4K? O meu filma e explode.']]],
+  ['jhonfla', 'mrpalmeiras', [['mrpalmeiras', 'Senhor Flamengo, quantos mundiais mesmo?'], ['jhonfla', 'Pergunta pra arquibancada, que ela canta pra você.']]],
+  ['kaio', 'lucio', [['lucio', 'Você continua sendo o mais forte, Kaio?'], ['kaio', 'Continuo. Pergunta pra sua coleção inteira.']]],
+  ['medeiros-ult', 'medeiros', [['medeiros', 'Quem é você? Por que tem a minha cara?'], ['medeiros-ult', 'Eu sou você depois de encostar no Onyx.']]],
+  ['sinuca', 'econogui', [['econogui', 'Aposta quanto nessa partida?'], ['sinuca', 'A sua carteira e a bola 8.']]],
+  ['medeiros-ult', 'kaio', [['kaio', 'Gravidade contra infinito. Quer mesmo?'], ['medeiros-ult', 'Tudo cai, Kaio. Até você.']]],
   ['lucas', 'tuba', [['tuba', 'Skate não corre na água, garoto.'], ['lucas', 'E tubarão não sobe na rampa.']]],
 ];
 

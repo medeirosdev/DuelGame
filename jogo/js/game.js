@@ -43,6 +43,7 @@ const PLAYABLE = CHARACTERS.filter(c => !c.hidden);
 const teamSize = Math.min(TEAM_SIZE, PLAYABLE.length);
 loadCustom();
 const AUTO = new URLSearchParams(location.search).has('autoplay'); // testes: ninguém clica
+const AUTO_TEAMS = (new URLSearchParams(location.search).get('teams') || '').split('|').filter(Boolean).map(t => t.split(',')); // testes: ?teams=a,b,c|d,e,f
 /* A carta como este jogador a veste (variantes). */
 const charOf = (p, id) => skinned(byId(id), p.outfit?.[id]);
 
@@ -403,7 +404,7 @@ function renderRoomArenas() {
 /* `mate` (2x2): { name, ids, onPick, onSync } mostra ao vivo o que o parceiro
    está escolhendo e conta os combos com as cartas dele. */
 function pickTeam(title, subtitle, { roles = null, size = teamSize, mate = null, custom = false } = {}) {
-  if (AUTO) return Promise.resolve(shuffle(PLAYABLE).slice(0, size).map(c => c.id));
+  if (AUTO) return Promise.resolve(AUTO_TEAMS.length ? AUTO_TEAMS.shift().slice(0, size) : shuffle(PLAYABLE).slice(0, size).map(c => c.id));
   return new Promise(resolve => {
     $('#screen-title').hidden = true;
     $('#screen-team').hidden = false;
@@ -1197,33 +1198,96 @@ function stanceViewer() {
   const u = game.players[side]?.unit;
   return u ? { side, u } : null;
 }
+/* Roda de posturas: um círculo em SVG, uma fatia por postura. O centro mostra a
+   postura atual (ou a que está sob o mouse) e a borda de cada fatia diz se ela
+   ganha (verde), perde (vermelho) ou empata (cinza) com a postura do rival. */
+const ST_TYPE = { atk: 'Ataque', def: 'Defesa', ref: 'Reflexão', bal: 'Equilibrado' };
+function slicePath(c, R, r, a0, a1) {
+  const p = (rad, a) => `${(c + Math.cos(a) * rad).toFixed(2)} ${(c + Math.sin(a) * rad).toFixed(2)}`;
+  const big = a1 - a0 > Math.PI ? 1 : 0;
+  return `M${p(R, a0)}A${R} ${R} 0 ${big} 1 ${p(R, a1)}L${p(r, a1)}A${r} ${r} 0 ${big} 0 ${p(r, a0)}Z`;
+}
+
 function renderStances() {
   const box = $('#stances');
   if (!box) return;
   const v = document.body.classList.contains('in-battle') ? stanceViewer() : null;
   box.hidden = !v;
-  if (!v) { box.innerHTML = ''; return; }
+  document.body.classList.toggle('has-stances', !!v);
+  if (!v) { box.innerHTML = ''; box.dataset.key = ''; return; }
   const { side, u } = v, foe = game.mode === 'duo' ? duo.stanceFoe?.(u) : foeOf(u);
   const cost = stanceCost(u), now = stanceNow(u);
   const key = JSON.stringify([u.char.id, u.stance, cost, !!stancePick, foe?.stance, u.stanceCool, energyHolder(side, u)?.energy]);
   if (box.dataset.key === key) return;
   box.dataset.key = key;
-  box.innerHTML = `<b class="st-head">Postura</b>`;
-  for (const s of stancesOf(u.char)) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = `st-btn${s.special ? ' is-special' : ''}${s.id === now.id ? ' is-on' : ''}`;
-    b.style.setProperty('--c', s.color);
-    const rel = foe ? relationLabel(s, stanceNow(foe)) : null;
+  const list = stancesOf(u.char), n = list.length;
+  const foeSt = foe ? stanceNow(foe) : null;
+  const C = 110, R = 104, r = 46, RIM = 7, gap = .028;
+  const info = list.map((s, i) => {
+    const a0 = -Math.PI / 2 + i * 2 * Math.PI / n + gap, a1 = -Math.PI / 2 + (i + 1) * 2 * Math.PI / n - gap, mid = (a0 + a1) / 2;
     const cool = u.stanceCool[s.id];
-    const price = s.id === now.id ? 'atual' : cool ? `⏳${cool}` : cost == null ? '—' : cost ? `${cost}✦` : 'grátis';
-    b.innerHTML = `<span class="st-ico">${s.icon}</span><span class="st-name">${s.name}</span><span class="st-cost">${price}</span>${rel ? `<i class="st-rel ${rel.cls}"></i>` : ''}
-      <span class="st-tip"><b>${s.icon} ${s.name}</b>${s.special ? ` <em>conta como ${({ atk: 'Ataque', def: 'Defesa', ref: 'Reflexão', bal: 'Equilibrado' })[s.type]}</em>` : ''}<br>${s.desc}${rel ? `<br><strong class="${rel.cls}">${rel.text}</strong> contra ${stanceNow(foe).icon} ${stanceNow(foe).name}` : ''}</span>`;
-    b.disabled = !stancePick || !canStance(side, u, s);
-    b.addEventListener('pointerenter', () => { if (!b.disabled) sfx('hover'); });
-    b.addEventListener('click', () => { if (!b.disabled) stancePick?.(s.id); });
-    box.append(b);
-  }
+    const price = s.id === now.id ? 'atual' : cool ? `⏳ ${cool}` : cost == null ? '—' : cost ? `${cost}✦` : 'grátis';
+    const rel = foeSt ? relationLabel(s, foeSt) : null;
+    const can = !!stancePick && s.id !== now.id && canStance(side, u, s);
+    return { s, i, a0, a1, mid, price, rel, can };
+  });
+  const ir = (R + r) / 2 + 4;
+  const turned = box.dataset.st && box.dataset.st !== `${u.char.id}:${now.id}` && box.dataset.st.startsWith(`${u.char.id}:`);
+  box.dataset.st = `${u.char.id}:${now.id}`;
+  box.className = `stances${stancePick ? '' : ' is-idle'}${turned ? ' is-turning' : ''}`;
+  box.innerHTML = `
+    <svg class="st-wheel" viewBox="0 0 220 220" role="group" aria-label="Escolher postura">
+      <defs>
+        ${info.map(({ s, i }) => `<radialGradient id="stg${i}" cx="${C}" cy="${C}" r="${R}" gradientUnits="userSpaceOnUse">
+          <stop offset=".42" stop-color="${s.color}" stop-opacity=".1"/><stop offset=".8" stop-color="${s.color}" stop-opacity=".42"/><stop offset="1" stop-color="${s.color}" stop-opacity=".78"/></radialGradient>`).join('')}
+        <radialGradient id="st-hubg" cx="50%" cy="38%" r="70%"><stop offset="0" stop-color="#3a2660"/><stop offset="1" stop-color="#120a22"/></radialGradient>
+      </defs>
+      <circle class="st-back" cx="${C}" cy="${C}" r="${R + 4}"/>
+      <circle class="st-orbit" cx="${C}" cy="${C}" r="${R + 2.5}"/>
+      ${info.map(({ s, i, a0, a1, mid, price, rel, can }) => {
+        const dx = Math.cos(mid) * 6, dy = Math.sin(mid) * 6;
+        const ix = C + Math.cos(mid) * ir, iy = C + Math.sin(mid) * ir;
+        return `<g class="st-slice${s.special ? ' is-special' : ''}${s.id === now.id ? ' is-on' : ''}${can ? ' can' : ''}" data-i="${i}" style="--c:${s.color};--dx:${dx.toFixed(1)}px;--dy:${dy.toFixed(1)}px" ${can ? 'tabindex="0" role="button"' : 'aria-disabled="true"'} aria-label="${s.name}, ${price}">
+          <path class="st-fill" d="${slicePath(C, R, r, a0, a1)}" fill="url(#stg${i})"/>
+          <path class="st-edge" d="${slicePath(C, R, r, a0, a1)}"/>
+          ${rel ? `<path class="st-rim ${rel.cls}" d="${slicePath(C, R, R - RIM, a0 + .03, a1 - .03)}"/>` : ''}
+          ${s.special ? `<path class="st-gild" d="${slicePath(C, R - RIM - 2, R - RIM - 3.6, a0 + .05, a1 - .05)}"/>` : ''}
+          <text class="st-ico" x="${ix.toFixed(1)}" y="${(iy - 2).toFixed(1)}">${s.icon}</text>
+          <text class="st-price" x="${ix.toFixed(1)}" y="${(iy + 15).toFixed(1)}">${price}</text>
+        </g>`;
+      }).join('')}
+      <circle class="st-hub" cx="${C}" cy="${C}" r="${r - 4}" fill="url(#st-hubg)"/>
+      <circle class="st-hub-ring" cx="${C}" cy="${C}" r="${r - 4}" style="--c:${now.color}"/>
+    </svg>
+    <div class="st-center"></div>
+    <div class="st-tip" hidden></div>`;
+  const center = box.querySelector('.st-center'), tip = box.querySelector('.st-tip');
+  const showCenter = s => {
+    const rel = foeSt ? relationLabel(s, foeSt) : null;
+    center.style.setProperty('--c', s.color);
+    center.innerHTML = `<small>${s === now ? 'Postura' : s.special ? 'Especial' : ST_TYPE[s.type]}</small><span class="st-big">${s.icon}</span><b>${s.name}</b>${rel ? `<i class="${rel.cls}">${rel.text.replace(/^\S+\s/, '')}</i>` : ''}`;
+  };
+  showCenter(now);
+  const showTip = d => {
+    if (!d) { tip.hidden = true; showCenter(now); return; }
+    const { s, rel, price, can } = d;
+    showCenter(s);
+    tip.style.setProperty('--c', s.color);
+    tip.innerHTML = `<b>${s.icon} ${s.name}</b>${s.special ? ` <em>especial · conta como ${ST_TYPE[s.type]}</em>` : ''}<p>${s.desc}</p>
+      ${rel ? `<p><strong class="${rel.cls}">${rel.text}</strong> contra ${foeSt.icon} ${foeSt.name}</p>` : ''}
+      <span class="st-tip-cost">${s.id === now.id ? 'Postura atual' : can ? `Trocar: ${price}` : stancePick ? (u.stanceCool[s.id] ? `Recarga: ${u.stanceCool[s.id]} ${u.stanceCool[s.id] > 1 ? 'turnos' : 'turno'}` : 'Sem energia para trocar') : 'Troque na sua vez'}</span>`;
+    tip.hidden = false;
+  };
+  box.querySelectorAll('.st-slice').forEach(g => {
+    const d = info[+g.dataset.i];
+    g.addEventListener('pointerenter', () => { showTip(d); if (d.can) sfx('hover'); });
+    g.addEventListener('pointerleave', () => showTip(null));
+    g.addEventListener('focus', () => showTip(d));
+    g.addEventListener('blur', () => showTip(null));
+    const pickIt = () => { if (d.can) stancePick?.(d.s.id); };
+    g.addEventListener('click', pickIt);
+    g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickIt(); } });
+  });
 }
 
 
@@ -1276,8 +1340,9 @@ function spendRage(side, u) {
 /* Gancho Tático: o ataque inteiro passa no vazio. */
 function swingPast(side, u) {
   arena.fighters[side]?.swingAway?.();
-  arena.popText(side, 'Desviou no gancho! 🪝', 'super');
-  log(`<b>${u.char.name}</b> se pendurou no gancho e desviou do ataque!`);
+  const hook = u.char.id === 'tussy';
+  arena.popText(side, hook ? 'Desviou no gancho! 🪝' : 'Não encostou! ♾️', 'super');
+  log(hook ? `<b>${u.char.name}</b> se pendurou no gancho e desviou do ataque!` : `O golpe nunca chegou em <b>${u.char.name}</b>: sempre sobrou um pedacinho de espaço.`);
 }
 
 /* Raio Gigatensco: tira energia e expulsa o alvo de campo. O substituto é
@@ -2434,7 +2499,7 @@ async function act(side, a, run, { ally = null, free = false } = {}) {
       arena.popText(side, 'Cobertura!', 'info');
     } else if (a.kind === 'shield' && a.evade) {
       u.evade = 2;
-      arena.popText(side, 'Gancho pronto! 🪝', 'info');
+      arena.popText(side, u.char.id === 'tussy' ? 'Gancho pronto! 🪝' : 'Distância infinita! ♾️', 'info');
     } else if (a.kind === 'shield') {
       u.shield = 2;
       arena.popText(side, 'Escudo!', 'info');
@@ -2453,7 +2518,7 @@ async function act(side, a, run, { ally = null, free = false } = {}) {
         }
         return;
       }
-      const r = damage(u, target, a, { shielded });
+      const r = damage(u, target, a, { shielded: shielded && !a.absorbShield }); // a absorção atravessa o escudo
       if (r.dodged) {
         sfx('whoosh');
         arena.popText(targetSide, 'Esquivou! 👟', 'info');
@@ -2539,6 +2604,19 @@ async function act(side, a, run, { ally = null, free = false } = {}) {
     if (stanceNow(u).shieldEnergy) giveEnergy(side, u, 1, '🩸');
     log(`O escudo de <b>${target.char.name}</b> quebrou.`);
   }
+  // Absorção de Escudo (Ultimate Medeiros): puxa o escudo do adversário para si
+  if (a.absorbShield && landed && u.hp > 0 && targetSide !== side) {
+    const stolen = shielded || target.barrier > 0;
+    if (target.barrier > 0) { u.barrier += target.barrier; target.barrier = 0; }
+    (ally?.unit ?? u).shield = 2;
+    (ally?.fighter ?? arena.fighters[side])?.setShield(true);
+    if (stolen) {
+      const h = healUnit(side, u, 18);
+      giveEnergy(side, u, 2, '🌀');
+      arena.popText(side, 'Escudo absorvido! 🌀', 'super');
+      log(`<b>${u.char.name}</b> absorveu o escudo de <b>${target.char.name}</b>${h ? ` e recuperou ${h} de vida` : ''}.`);
+    } else arena.popText(side, 'Escudo! 🌀', 'info');
+  }
   if (landed && target.hp > 0 && a.effect) {
     const fx = a.effect;
     const tf = arena.fighters[targetSide];
@@ -2596,6 +2674,11 @@ async function act(side, a, run, { ally = null, free = false } = {}) {
       if (taken) {
         arena.popText(targetSide, `−${taken}✦`, 'warn');
         log(`<b>${u.char.name}</b> roubou ${taken}✦ de energia de <b>${target.char.name}</b>.`);
+      }
+    } else if (fx.type === 'freeze') {
+      if (!shattered && !target.frozen) {
+        if (rng() < fx.chance * (target.char.boss ? .5 : 1)) freezeUnit(targetSide, target);
+        else arena.popText(targetSide, 'Não congelou', 'info');
       }
     } else if (fx.type === 'burn') {
       target.burn = fx.turns;

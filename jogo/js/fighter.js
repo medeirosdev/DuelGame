@@ -32,6 +32,7 @@ function stanceRingTex() {
   return ringTex;
 }
 import { OnyxParts } from './onyx.js';
+import { NewParts } from './newparts.js';
 import { SkinParts } from './skinparts.js';
 
 const R = .52; // raio da cabeça
@@ -1738,4 +1739,4 @@ export class Fighter {
   }
 }
 
-Object.assign(Fighter.prototype, HeroParts, BugParts, OnyxParts, SkinParts, EmoteParts);
+Object.assign(Fighter.prototype, HeroParts, BugParts, OnyxParts, SkinParts, EmoteParts, NewParts);

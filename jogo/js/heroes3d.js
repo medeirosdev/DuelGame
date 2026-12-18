@@ -566,6 +566,7 @@ export const HeroParts = {
 
   /* Detalhes vivos de cada um, a cada quadro. */
   updateHero(t, p, dt) {
+    this.updateNew(t, p, dt);
     if (this.segs) {
       const run = Math.min(1, (this.speed || 0) / 5);
       const wave = i => Math.sin(p * 2.6 - i * .55) * (.018 + i * .011) * (1 + run * 1.5);

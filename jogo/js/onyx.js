@@ -270,6 +270,10 @@ async function crescent(arena, from, to, color, size = 2.4) {
 }
 
 export const ONYX_POWERS = {
+  /* Supernova Insana em um alvo só (Ultimate Medeiros): o mesmo golpe do Exaltado. */
+  async onyxNova(caster, target, onHit, hits = 1, ability = {}) {
+    await ONYX_AOE.blackSun.call(this, caster, [target], (_, h) => onHit(h), hits, { ...ability, gold: true, sunScale: .62, cine: ['SUPERNOVA INSANA', 'o poder do Onyx nas mãos do Medeiros'] });
+  },
   async obsidianSlash(caster, target, onHit) {
     await caster.castStart(CRIMSON, { rise: .1, ms: 380 });
     const to = target.chest();
@@ -1008,7 +1012,8 @@ Object.assign(ONYX_AOE, {
     const gold = !!ability.gold, P = palette(gold);
     const mid = centerOf(targets);
     const sky = mid.clone().lerp(caster.feet(), .35).setY(10.5);
-    cine(true, gold ? 'SUPERNOVA INSANA' : 'SOL NEGRO', gold ? 'três estrelas viram uma só' : 'o céu inteiro se apaga', P.a);
+    const [title, sub] = ability.cine || (gold ? ['SUPERNOVA INSANA', 'três estrelas viram uma só'] : ['SOL NEGRO', 'o céu inteiro se apaga']);
+    cine(true, title, sub, P.a);
     this.darken(true, 500);
     this.tint(gold ? '#1c1000' : '#1c0006', .5, 700);
     sfx('siren'); sfx('roar');
@@ -1030,7 +1035,7 @@ Object.assign(ONYX_AOE, {
         const a = i / suns.length * Math.PI * 2 + t * 6;
         const r = suns.length > 1 ? 3.6 * (1 - k) : 0;
         s.position.set(sky.x + Math.cos(a) * r, sky.y + Math.sin(t * 3 + i) * .3, sky.z + Math.sin(a) * r * .6);
-        s.scale.setScalar(.05 + k * (suns.length > 1 ? 1.3 : 1.8));
+        s.scale.setScalar((.05 + k * (suns.length > 1 ? 1.3 : 1.8)) * (ability.sunScale || 1));
         s.userData.rays.material.rotation = t * 2 * (i % 2 ? -1 : 1);
         s.userData.ring.rotation.z = t * 5;
       });

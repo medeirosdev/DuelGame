@@ -116,6 +116,16 @@ export const SPECIAL = {
     sp({ id: 'fechamento', type: 'atk', icon: '📆', name: 'Fechamento Forçado', color: '#ff9d4d', lateDmg: { from: 4, dmg: .25 }, taken: .1,
       desc: 'A partir do 4º turno da luta, +25% de dano. Recebe +10%.' }),
   ],
+  kaio: [
+    sp({ id: 'vazio-infinito', type: 'def', icon: '♾️', name: 'Vazio Infinito', color: '#7fe8ff', dodge: .15, taken: -.15,
+      desc: '+15% de esquiva e −15% de dano recebido: o golpe nunca chega a encostar.' }),
+  ],
+  'medeiros-ult': [
+    sp({ id: 'singularidade', type: 'atk', icon: '🌀', name: 'Singularidade', color: '#7a5cff', dealt: .25, pierce: .25, ignoreShield: true, taken: .15,
+      desc: '+25% de dano, ignora mais 25% da DEF e atravessa escudos. Recebe +15%.' }),
+    sp({ id: 'zero-absoluto', type: 'def', icon: '❄️', name: 'Zero Absoluto', color: '#7fdcff', taken: -.25, counter: { dmg: 8, stun: .2 },
+      desc: '−25% de dano recebido e devolve um golpe de gelo em quem bater (20% de chance de atordoar).' }),
+  ],
 };
 // chefes: uma postura própria cada, que a IA anuncia no banner
 const BOSS = {

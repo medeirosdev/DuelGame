@@ -19,6 +19,7 @@ import { drawnFace } from './heroes3d.js';
 import { POWERS, PowerTools } from './powers.js';
 import { StageParts, SCAR_OF, BUG_POWERS, BUG_AOE } from './stage.js';
 import { ONYX_POWERS, ONYX_AOE, onyxReset } from './onyx.js';
+import { NEW_POWERS } from './newpowers.js';
 import { THEMES, themeById, mergeStatic } from './themes.js';
 import { PRESETS, AutoQuality } from './quality.js';
 import {
@@ -5234,4 +5235,4 @@ export class Arena {
 }
 
 Object.assign(Arena.prototype, PowerTools, StageParts);
-Object.assign(POWERS, BUG_POWERS, ONYX_POWERS);
+Object.assign(POWERS, BUG_POWERS, ONYX_POWERS, NEW_POWERS);
